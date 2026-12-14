@@ -1,50 +1,129 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  CaseRecord,
+  RecommendedAction,
+  RedFlagCategory,
+  VerificationStatus,
+} from "./types/kavalan";
+import {
+  exportCasesReport,
+  generateNotice,
+  ingestNcrpFile,
+  isUsingMockBackend,
+  listCases,
+  updateScoringWeights,
+  verifyCase,
+} from "./services/kavalanApi";
+import {
+  InvestigationScene,
+  type ViewMode,
+} from "./three/InvestigationScene";
+import {
+  TableEdgeControls,
+  type RiskFilter,
+} from "./components/TableEdgeControls";
+import { BoardPinboard } from "./components/BoardPinboard";
+import { NotepadHud } from "./components/NotepadHud";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+export function App() {
+  const [cases, setCases] = useState<CaseRecord[]>([]);
+  const [riskFilter, setRiskFilter] = useState<RiskFilter>("All");
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+  useEffect(() => {
+    void listCases().then((loaded) => {
+      setCases(loaded);
+      setMockMode(isUsingMockBackend());
+    });
+  }, []);
+
+  const filteredCases = useMemo(() => {
+    if (riskFilter === "All") return cases;
+    return cases.filter((c) => c.website_risk.risk_level === riskFilter);
+  }, [cases, riskFilter]);
+
+  const activeCase = useMemo(
+    () => cases.find((c) => c.id === activeCaseId) ?? null,
+    [cases, activeCaseId]
+  );
+
+  const monitoringCount = useMemo(
+    () => cases.filter((c) => c.intel_status === "Under Monitoring").length,
+    [cases]
+  );
+
+  const handleSelectCase = (caseItem: CaseRecord) => {
+    setActiveCaseId(caseItem.id);
+    setViewMode("board");
+  };
+
+  const handleBackToDesk = () => {
+    setViewMode("table");
+  };
+
+  const handleIngest = async (filePath: string) => {
+    const updated = await ingestNcrpFile(filePath);
+    setCases(updated);
+    setMockMode(isUsingMockBackend());
+  };
+
+  const handleVerifyCase = async (
+    caseId: string,
+    status: VerificationStatus,
+    category: string,
+    remarks: string,
+    action: RecommendedAction
+  ) => {
+    const updated = await verifyCase(caseId, status, category, remarks, action);
+    setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  };
+
+  const handleUpdateWeights = async (
+    weights: Record<RedFlagCategory, number>
+  ) => {
+    await updateScoringWeights(JSON.stringify(weights));
+    const refreshed = await listCases();
+    setCases(refreshed);
+  };
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
+    <div className="kavalan-shell">
+      <div className="scene-layer">
+        <InvestigationScene
+          cases={filteredCases}
+          activeCaseId={activeCaseId}
+          viewMode={viewMode}
+          onSelectCase={handleSelectCase}
         />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      </div>
+
+      {viewMode === "table" && (
+        <TableEdgeControls
+          activeFilter={riskFilter}
+          onFilterChange={setRiskFilter}
+          totalCount={filteredCases.length}
+          monitoringCount={monitoringCount}
+          isMockBackend={mockMode}
+          onIngestFile={handleIngest}
+        />
+      )}
+
+      {viewMode === "board" && activeCase && (
+        <BoardPinboard
+          caseItem={activeCase}
+          onBackToDesk={handleBackToDesk}
+          onVerifyCase={handleVerifyCase}
+          onUpdateWeights={handleUpdateWeights}
+          onGenerateNotice={generateNotice}
+          onExportReport={exportCasesReport}
+        />
+      )}
+
+      <NotepadHud activeCase={activeCase} />
+    </div>
   );
 }
 

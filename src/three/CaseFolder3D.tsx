@@ -131,23 +131,20 @@ export function CaseFolder3D({
           scale={0.135}
           style={{ pointerEvents: "none", userSelect: "none" }}
         >
-          <div
-            className="w-[340px] rounded-md border border-amber-900/20 bg-[#fffdf7]/95 p-3 shadow-sm"
-            style={{ fontFamily: "Inter, system-ui, sans-serif" }}
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-amber-900/15 pb-1.5">
-              <span className="font-mono text-[13px] font-bold tracking-tight text-slate-900">
+          <div className="folder-label-card">
+            <div className="folder-label-top">
+              <span className="folder-complaint-id">
                 {caseItem.complaint_id}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="folder-badges">
                 {hasMonitorAlert && (
                   <span
-                    className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-amber-300"
+                    className="folder-alert-dot"
                     title="Monitoring Alert"
                   />
                 )}
                 <span
-                  className="rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider"
+                  className="folder-risk-badge"
                   style={{
                     backgroundColor: riskStyle.bg,
                     color: riskStyle.text,
@@ -159,22 +156,22 @@ export function CaseFolder3D({
               </div>
             </div>
 
-            <div className="mt-2 truncate font-mono text-[14px] font-semibold text-slate-800">
-              {caseItem.domain}
-            </div>
+            <div className="folder-domain">{caseItem.domain}</div>
 
-            <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600">
-              <span className="truncate max-w-[190px]">
+            <div className="folder-meta-row">
+              <span className="folder-fraud-type">
                 {caseItem.website_risk.fraud_type}
               </span>
-              <span className="font-semibold text-slate-700">
+              <span className="folder-risk-pct">
                 {caseItem.website_risk.red_flag_percentage}% risk
               </span>
             </div>
 
-            <div className="mt-1.5 flex items-center justify-between border-t border-slate-200/80 pt-1 text-[10px] text-slate-500">
+            <div className="folder-footer-row">
               <span>Status: {caseItem.verification.status}</span>
-              <span>{hasMonitorAlert ? "Monitoring Active" : caseItem.intel_status}</span>
+              <span>
+                {hasMonitorAlert ? "Monitoring Active" : caseItem.intel_status}
+              </span>
             </div>
           </div>
         </Html>
