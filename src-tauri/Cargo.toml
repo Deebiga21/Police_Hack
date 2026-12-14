@@ -1,16 +1,11 @@
 [package]
 name = "kavalan"
 version = "0.1.0"
-description = "A Tauri App"
+description = "Kavalan backend - Rust/Tauri core for TN Police Cyber Crime Wing"
 authors = ["you"]
 edition = "2024"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "kavalan_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
@@ -22,9 +17,54 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
 
+# SQLite persistence
+rusqlite = { version = "0.33", features = ["bundled", "chrono"] }
 
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# NCRP ingestion
+calamine = "0.23"
+csv = "1"
+
+# HTTP client (sidecar, Ollama)
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+
+# DNS resolution
+hickory-resolver = "0.24"
+
+# UUID
+uuid = { version = "1.17", features = ["v4"] }
+
+# Timestamps
+chrono = { version = "0.4", features = ["serde"] }
+
+# SHA-256 for evidence integrity
+sha2 = "0.10"
+
+# TLS certificate inspection (stubbed for v1; sidecar handles capture)
+# openssl removed due to Windows linker complexity; TLS inspection returns None
+
+# WHOIS lookup (raw TCP client)
+# Using reqwest for RDAP fallback + raw std::net::TcpStream for WHOIS port 43
+
+# Levenshtein distance for look-alike detection
+levenshtein = "1.0"
+
+# Async runtime for DNS resolution
+tokio = { version = "1", features = ["macros", "time"] }
+
+# CSV export (built-in via csv crate)
+
+# Regex for indicator extraction
+lazy_static = "1"
+regex = "1"
+
+# Logging
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+
 [profile.release]
 codegen-units = 1
 lto = true
