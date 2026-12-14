@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Synthetic offline fixture showing bank impersonation and payment red flags.">
+  <title>Demo Bank KYC Review — Synthetic Fixture</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #172033; background: #f1f5f9; }
+    body { margin: 0; }
+    header { padding: 1rem 5vw; color: white; background: #17365d; }
+    main { max-width: 760px; margin: 3rem auto; padding: 2rem; background: white; border-radius: 12px; box-shadow: 0 8px 28px #17203318; }
+    .demo { padding: .8rem 1rem; color: #7c2d12; background: #ffedd5; border-left: 4px solid #ea580c; font-weight: 700; }
+    .flag { padding: 1rem; margin-top: 1rem; background: #fff7ed; border: 1px solid #fdba74; border-radius: 8px; }
+    label { display: block; margin: .8rem 0 .2rem; }
+    input { width: min(100%, 28rem); padding: .65rem; border: 1px solid #94a3b8; border-radius: 5px; }
+    button { padding: .7rem 1rem; border: 0; border-radius: 5px; color: white; background: #64748b; }
+    small { color: #475569; }
+  </style>
+</head>
+<body>
+  <header><strong>Demo Bank</strong> <span>Secure Account Centre</span></header>
+  <main>
+    <p class="demo">SYNTHETIC OFFLINE TEST FIXTURE — no real bank affiliation or network activity.</p>
+    <h1>Urgent KYC verification</h1>
+    <p>Your account may be restricted today. Verify details to keep mobile banking active.</p>
+    <section class="flag" aria-label="Synthetic credential form red flag">
+      <h2>Account verification</h2>
+      <label for="account">Customer ID</label><input id="account" disabled>
+      <label for="password">Internet banking password</label><input id="password" type="password" disabled>
+      <p><button disabled>Continue to verification (disabled)</button></p>
+    </section>
+    <section class="flag"><h2>Refund verification fee</h2><p>UPI collect requested: <strong>helpdesk.demo@upi.invalid</strong></p><p>Only this UPI option is shown. No QR, payment link, form submission, or active control is provided.</p></section>
+    <small>For passive capture, screenshot hashing, and red-flag parser demos only.</small>
+  </main>
+</body>
+</html>

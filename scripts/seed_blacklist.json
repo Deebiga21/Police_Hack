@@ -1,0 +1,35 @@
+{
+  "dataset_name": "Kavalan synthetic local threat intelligence seed",
+  "version": "1.0.0",
+  "generated_at": "2026-12-14T00:00:00Z",
+  "synthetic_only": true,
+  "notes": "Reserved .test/.invalid names and documentation IP ranges only. For offline demonstrations; no live threat claims.",
+  "domains": [
+    {"value": "sbi-kyc-update.test", "category": "PHISHING", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.99},
+    {"value": "sbi-support-check.test", "category": "PHISHING", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.98},
+    {"value": "sbi-kyc-help.test", "category": "PHISHING", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.97},
+    {"value": "sbi-account-verify.test", "category": "PHISHING", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.97},
+    {"value": "tn-gov-benefit.test", "category": "GOVERNMENT_IMPERSONATION", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.96},
+    {"value": "tamil-coin-growth.test", "category": "INVESTMENT_SCAM", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.97},
+    {"value": "tn-coin-growth.test", "category": "INVESTMENT_SCAM", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.96},
+    {"value": "upi-refund-care.test", "category": "CUSTOMER_CARE_IMPERSONATION", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.95},
+    {"value": "bank-refund-assist.test", "category": "CUSTOMER_CARE_IMPERSONATION", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.95},
+    {"value": "mega-mobile-deals.test", "category": "FAKE_ECOMMERCE", "source": "KAVALAN_SYNTHETIC_SEED", "confidence": 0.94}
+  ],
+  "ips": [
+    {"value": "192.0.2.44", "category": "SYNTHETIC_SHARED_HOSTING", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["sbi-kyc-update.test", "sbi-support-check.test", "sbi-kyc-help.test", "sbi-account-verify.test"]},
+    {"value": "198.51.100.27", "category": "SYNTHETIC_SHARED_HOSTING", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["tamil-coin-growth.test", "tn-coin-growth.test", "mega-mobile-deals.test"]},
+    {"value": "203.0.113.18", "category": "SYNTHETIC_SHARED_HOSTING", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["upi-refund-care.test", "bank-refund-assist.test"]}
+  ],
+  "nameservers": [
+    {"value": "ns1.demo-host.test", "category": "SYNTHETIC_SHARED_NAMESERVER", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["sbi-kyc-update.test", "sbi-support-check.test", "sbi-kyc-help.test", "sbi-account-verify.test"]},
+    {"value": "ns2.demo-host.test", "category": "SYNTHETIC_SHARED_NAMESERVER", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["sbi-kyc-update.test", "sbi-support-check.test", "sbi-kyc-help.test", "sbi-account-verify.test"]},
+    {"value": "ns1.demo-invest.test", "category": "SYNTHETIC_SHARED_NAMESERVER", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["tamil-coin-growth.test", "tn-coin-growth.test"]}
+  ],
+  "upi_vpas": [
+    {"value": "helpdesk.demo@upi.invalid", "category": "SYNTHETIC_SCAM_VPA", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["sbi-kyc-update.test", "sbi-support-check.test", "sbi-kyc-help.test", "sbi-account-verify.test"]},
+    {"value": "refund.demo@upi.invalid", "category": "SYNTHETIC_SCAM_VPA", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["upi-refund-care.test", "bank-refund-assist.test"]},
+    {"value": "quickcollect.demo@upi.invalid", "category": "SYNTHETIC_SCAM_VPA", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["mega-mobile-deals.test"]},
+    {"value": "scheme.apply.demo@upi.invalid", "category": "SYNTHETIC_SCAM_VPA", "source": "KAVALAN_SYNTHETIC_SEED", "shared_by": ["tn-gov-benefit.test"]}
+  ]
+}
