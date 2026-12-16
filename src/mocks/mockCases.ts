@@ -5,8 +5,28 @@ function makeMockScreenshotDataUrl(
   domain: string,
   accent: string,
   headline: string,
-  badge: string
+  badge: string,
+  gradCam = false
 ): string {
+  const heatmapLayer = gradCam
+    ? `<defs>
+         <radialGradient id="heat1" cx="32%" cy="66%" r="28%">
+           <stop offset="0%" stop-color="#ef4444" stop-opacity="0.72"/>
+           <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.38"/>
+           <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
+         </radialGradient>
+         <radialGradient id="heat2" cx="28%" cy="35%" r="24%">
+           <stop offset="0%" stop-color="#ef4444" stop-opacity="0.62"/>
+           <stop offset="65%" stop-color="#eab308" stop-opacity="0.25"/>
+           <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
+         </radialGradient>
+       </defs>
+       <rect x="48" y="76" width="704" height="340" rx="12" fill="url(#heat1)"/>
+       <rect x="48" y="76" width="704" height="340" rx="12" fill="url(#heat2)"/>
+       <rect x="530" y="92" width="196" height="24" rx="5" fill="#0f172a" stroke="#f59e0b"/>
+       <text x="542" y="108" fill="#fde68a" font-family="monospace" font-size="11" font-weight="bold">GRAD-CAM SALIENCY</text>`
+    : "";
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="460" viewBox="0 0 800 460">
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
@@ -36,14 +56,32 @@ function makeMockScreenshotDataUrl(
     <text x="438" y="296" fill="#64748b" font-family="monospace" font-size="12">No forms submitted</text>
     <text x="438" y="320" fill="#64748b" font-family="monospace" font-size="12">GET-only isolated browser</text>
     <text x="438" y="344" fill="#64748b" font-family="monospace" font-size="12">SHA-256 sealed evidence</text>
+    ${heatmapLayer}
   </svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function getGradCamPreviewUrl(caseItem: CaseRecord): string {
+  const accentMap = {
+    Critical: "#ef4444",
+    High: "#f97316",
+    Medium: "#eab308",
+    Low: "#22c55e",
+  } as const;
+  return makeMockScreenshotDataUrl(
+    caseItem.capture.page_title ?? caseItem.domain,
+    caseItem.domain,
+    accentMap[caseItem.website_risk.risk_level],
+    caseItem.website_risk.fraud_type,
+    `${caseItem.website_risk.risk_level.toUpperCase()} SALIENCY`,
+    true
+  );
 }
 
 export const MOCK_CASES: CaseRecord[] = [
   {
     id: "case-001",
-    complaint_id: "TN-NCRP-2026-44108",
+    complaint_id: "NCRP-2026-4018",
     raw_url: "https://tn-ebill-quickpay.test/pay?ref=8821",
     final_url: "https://tn-ebill-quickpay.test/checkout/upi",
     domain: "tn-ebill-quickpay.test",
@@ -121,7 +159,7 @@ export const MOCK_CASES: CaseRecord[] = [
     website_risk: {
       website_type: "Utility Bill Impersonation",
       fraud_type: "Phishing / Fake Utility Payment",
-      ai_confidence: 0.94,
+      ai_confidence: 0.942,
       website_red_flags: [
         {
           category: "Domain",
@@ -148,7 +186,7 @@ export const MOCK_CASES: CaseRecord[] = [
           reason: "198.51.100.42 hosts multiple active utility-scam sites.",
         },
       ],
-      red_flag_percentage: 91,
+      red_flag_percentage: 94.2,
       risk_level: "Critical",
     },
     related_domains: [
@@ -167,7 +205,7 @@ export const MOCK_CASES: CaseRecord[] = [
   },
   {
     id: "case-002",
-    complaint_id: "TN-NCRP-2026-44119",
+    complaint_id: "NCRP-2026-4119",
     raw_url: "https://apex-quant-returns.example/vip-join",
     final_url: "https://apex-quant-returns.example/vip-join",
     domain: "apex-quant-returns.example",
@@ -273,7 +311,7 @@ export const MOCK_CASES: CaseRecord[] = [
   },
   {
     id: "case-003",
-    complaint_id: "TN-NCRP-2026-44135",
+    complaint_id: "NCRP-2026-4135",
     raw_url: "https://courier-customs-clearance.test/track/TN904",
     final_url: "https://courier-customs-clearance.test/track/TN904",
     domain: "courier-customs-clearance.test",
@@ -372,7 +410,7 @@ export const MOCK_CASES: CaseRecord[] = [
   },
   {
     id: "case-004",
-    complaint_id: "TN-NCRP-2026-44150",
+    complaint_id: "NCRP-2026-4150",
     raw_url: "https://madras-book-fair.example/schedule",
     final_url: "https://madras-book-fair.example/schedule",
     domain: "madras-book-fair.example",

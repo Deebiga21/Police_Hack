@@ -4,12 +4,13 @@ import { CameraControls } from "@react-three/drei";
 import type { CaseRecord } from "../types/kavalan";
 import { DeskEnvironment } from "./DeskEnvironment";
 import { CaseFolder3D } from "./CaseFolder3D";
+import { GreenBoard3D } from "./GreenBoard3D";
 
 export type ViewMode = "table" | "board";
 
 interface InvestigationSceneProps {
   cases: CaseRecord[];
-  activeCaseId: string | null;
+  activeCase: CaseRecord | null;
   viewMode: ViewMode;
   onSelectCase: (caseItem: CaseRecord) => void;
 }
@@ -22,11 +23,11 @@ function CameraRig({ viewMode }: { viewMode: ViewMode }) {
     if (!controls) return;
 
     if (viewMode === "table") {
-      // Top-down view looking straight down at the paper case folders on the wooden table
+      // Top-down view looking down at paper case folders on the wooden desk
       void controls.setLookAt(0, 6.2, 2.25, 0, 0, 0.85, true);
     } else {
-      // Smoothly transition to face the dark green investigation board
-      void controls.setLookAt(0, 2.85, 2.05, 0, 2.85, -2.65, true);
+      // Smoothly sweep into front-facing Board View
+      void controls.setLookAt(0, 2.85, 2.15, 0, 2.85, -2.56, true);
     }
   }, [viewMode]);
 
@@ -45,7 +46,7 @@ function CameraRig({ viewMode }: { viewMode: ViewMode }) {
 
 export function InvestigationScene({
   cases,
-  activeCaseId,
+  activeCase,
   viewMode,
   onSelectCase,
 }: InvestigationSceneProps) {
@@ -76,28 +77,22 @@ export function InvestigationScene({
       camera={{ position: [0, 6.2, 2.25], fov: 44, near: 0.1, far: 60 }}
       className="h-full w-full"
     >
-      <color attach="background" args={["#0b0f16"]} />
-      <fog attach="fog" args={["#0b0f16", 12, 26]} />
+      <color attach="background" args={["#070a0f"]} />
+      <fog attach="fog" args={["#070a0f", 12, 26]} />
 
-      <ambientLight intensity={0.65} />
-      <directionalLight
-        castShadow
-        position={[3.5, 8.5, 4.5]}
-        intensity={1.35}
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-camera-near={1}
-        shadow-camera-far={22}
-        shadow-camera-left={-7}
-        shadow-camera-right={7}
-        shadow-camera-top={7}
-        shadow-camera-bottom={-7}
-      />
-      <pointLight position={[-3.5, 4.5, 1.5]} intensity={0.55} color="#fde68a" />
-      <pointLight position={[0, 4.8, -1.0]} intensity={0.45} color="#bbf7d0" />
+      <ambientLight intensity={0.35} />
+      <pointLight position={[-3.8, 4.2, 1.5]} intensity={0.45} color="#fde68a" />
+      <pointLight position={[3.5, 4.0, -1.2]} intensity={0.35} color="#6ee7b7" />
 
       <CameraRig viewMode={viewMode} />
       <DeskEnvironment />
+
+      {activeCase && (
+        <GreenBoard3D
+          activeCase={activeCase}
+          isBoardView={viewMode === "board"}
+        />
+      )}
 
       {folderLayout.map(({ caseItem, position, rotationY }) => (
         <CaseFolder3D
@@ -105,7 +100,7 @@ export function InvestigationScene({
           caseItem={caseItem}
           position={position}
           rotationY={rotationY}
-          isSelected={caseItem.id === activeCaseId}
+          isSelected={caseItem.id === activeCase?.id}
           isInteractive={viewMode === "table"}
           onSelect={onSelectCase}
         />

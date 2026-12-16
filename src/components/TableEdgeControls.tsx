@@ -1,26 +1,32 @@
 import { useRef, useState } from "react";
-import { Upload, Filter, AlertCircle } from "lucide-react";
-import type { RiskLevel } from "../types/kavalan";
+import { AlertCircle, CheckCircle2, FolderOpen, Upload } from "lucide-react";
+import type { CaseRecord, RiskLevel } from "../types/kavalan";
 
 export type RiskFilter = "All" | RiskLevel;
 
 interface TableEdgeControlsProps {
+  cases: CaseRecord[];
+  activeCaseId: string | null;
   activeFilter: RiskFilter;
   onFilterChange: (filter: RiskFilter) => void;
-  totalCount: number;
-  monitoringCount: number;
-  isMockBackend: boolean;
+  onSelectCase: (caseItem: CaseRecord) => void;
   onIngestFile: (filePath: string) => Promise<void>;
 }
 
-const FILTERS: RiskFilter[] = ["All", "Critical", "High", "Medium", "Low"];
+const FILTERS: Array<{ id: RiskFilter; label: string }> = [
+  { id: "All", label: "All" },
+  { id: "Critical", label: "Critical" },
+  { id: "High", label: "High Risk" },
+  { id: "Medium", label: "Medium" },
+  { id: "Low", label: "Low" },
+];
 
 export function TableEdgeControls({
+  cases,
+  activeCaseId,
   activeFilter,
   onFilterChange,
-  totalCount,
-  monitoringCount,
-  isMockBackend,
+  onSelectCase,
   onIngestFile,
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -39,45 +45,90 @@ export function TableEdgeControls({
   };
 
   return (
-    <div className="table-edge-bar">
-      <div className="table-edge-left">
-        <div className="brand-badge">
-          <span className="brand-dot" />
-          <strong>KAVALAN</strong>
-          <span className="brand-sub">TN Police Cyber Crime Wing</span>
+    <aside className="left-glass-dock" aria-label="Case Ingestion and Queue">
+      <div className="dock-header">
+        <div className="dock-title">
+          <FolderOpen size={14} />
+          <span>CASE INGESTION & QUEUE</span>
         </div>
-        <span className="ipc-pill">
-          {isMockBackend ? "Mock IPC Mode" : "Tauri IPC Live"}
-        </span>
+        <span className="dock-count">{cases.length} Cases</span>
       </div>
 
-      <div className="table-edge-center">
-        <span className="filter-label">
-          <Filter size={13} />
-          Risk:
-        </span>
-        {FILTERS.map((f) => (
-          <button
-            key={f}
-            type="button"
-            className={`risk-filter-btn ${activeFilter === f ? "active" : ""}`}
-            onClick={() => onFilterChange(f)}
-          >
-            {f}
-          </button>
-        ))}
-      </div>
+      {/* Scrollable Complaint Cards */}
+      <div className="queue-list">
+        {cases.map((c) => {
+          const isSelected = c.id === activeCaseId;
+          const isConfirmed = c.verification.status === "Confirmed";
+          const isCritical = c.website_risk.risk_level === "Critical";
+          const isMonitored = c.intel_status === "Under Monitoring";
 
-      <div className="table-edge-right">
-        <span className="desk-stat">
-          {totalCount} Folders
-        </span>
-        {monitoringCount > 0 && (
-          <span className="desk-alert-stat">
-            <AlertCircle size={13} />
-            {monitoringCount} Monitored
-          </span>
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={`queue-card ${isSelected ? "selected" : ""}`}
+              onClick={() => onSelectCase(c)}
+            >
+              <div className="queue-card-top">
+                <span className="queue-id">{c.complaint_id}</span>
+                <div className="queue-badges">
+                  {isMonitored && (
+                    <span className="queue-alert-dot" title="Monitoring Alert" />
+                  )}
+                  {isCritical && (
+                    <span className="q-badge q-critical">Critical</span>
+                  )}
+                  {isConfirmed && (
+                    <span className="q-badge q-confirmed">
+                      <CheckCircle2 size={10} />
+                      Confirmed
+                    </span>
+                  )}
+                  {isSelected && (
+                    <span className="q-badge q-selected">Selected</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="queue-domain">{c.domain}</div>
+              <div className="queue-summary">{c.website_risk.fraud_type}</div>
+
+              <div className="queue-footer">
+                <span>
+                  {new Date(c.capture.captured_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <span>{c.website_risk.red_flag_percentage}% risk</span>
+              </div>
+            </button>
+          );
+        })}
+
+        {cases.length === 0 && (
+          <div className="queue-empty">
+            <AlertCircle size={16} />
+            <span>No cases match this risk filter.</span>
+          </div>
         )}
+      </div>
+
+      {/* Bottom-left Filter Bar + Ingest Trigger */}
+      <div className="dock-footer">
+        <div className="filter-pill-row">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`filter-pill ${activeFilter === f.id ? "active" : ""}`}
+              onClick={() => onFilterChange(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
@@ -87,14 +138,14 @@ export function TableEdgeControls({
         />
         <button
           type="button"
-          className="btn-ingest"
+          className="btn-ingest-full"
           disabled={ingesting}
           onClick={() => fileInputRef.current?.click()}
         >
           <Upload size={14} />
-          {ingesting ? "Ingesting..." : "Ingest NCRP XLSX/CSV"}
+          {ingesting ? "Ingesting NCRP File..." : "Ingest NCRP CSV/XLSX"}
         </button>
       </div>
-    </div>
+    </aside>
   );
 }

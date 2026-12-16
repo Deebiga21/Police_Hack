@@ -56,6 +56,7 @@ export function CaseFolder3D({
 
   const hasMonitorAlert = caseItem.intel_status === "Under Monitoring";
   const riskStyle = RISK_STYLES[caseItem.website_risk.risk_level];
+  const highlighted = isSelected || (hovered && isInteractive);
 
   useFrame((_, delta) => {
     if (!groupRef.current) return;
@@ -86,11 +87,25 @@ export function CaseFolder3D({
         document.body.style.cursor = "auto";
       }}
     >
+      {/* Warm Amber Glow Ring when selected or hovered */}
+      {highlighted && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+          <ringGeometry args={[0.88, 1.0, 48]} />
+          <meshStandardMaterial
+            color="#f59e0b"
+            emissive="#f59e0b"
+            emissiveIntensity={isSelected ? 1.8 : 1.1}
+            transparent
+            opacity={isSelected ? 0.85 : 0.55}
+          />
+        </mesh>
+      )}
+
       {/* Folder bottom flap */}
       <mesh receiveShadow castShadow position={[0, 0.012, 0]}>
         <boxGeometry args={[1.42, 0.024, 1.05]} />
         <meshStandardMaterial
-          color={hovered || isSelected ? "#e5c68d" : "#d6b376"}
+          color={highlighted ? "#e5c68d" : "#d6b376"}
           roughness={0.85}
           metalness={0.05}
         />
@@ -112,11 +127,16 @@ export function CaseFolder3D({
         <meshStandardMaterial color="#f8fafc" roughness={0.9} />
       </mesh>
 
-      {/* Top manila cover */}
-      <mesh receiveShadow castShadow position={[0, 0.034, 0.02]}>
+      {/* Top manila cover (slightly angled open when selected) */}
+      <mesh
+        receiveShadow
+        castShadow
+        position={[0, isSelected ? 0.048 : 0.034, 0.02]}
+        rotation={[isSelected ? -0.06 : 0, 0, 0]}
+      >
         <boxGeometry args={[1.4, 0.014, 1.0]} />
         <meshStandardMaterial
-          color={hovered || isSelected ? "#ebd09c" : "#dec089"}
+          color={highlighted ? "#ebd09c" : "#dec089"}
           roughness={0.82}
           metalness={0.04}
         />
@@ -127,7 +147,7 @@ export function CaseFolder3D({
         <Html
           transform
           rotation={[-Math.PI / 2, 0, 0]}
-          position={[0, 0.046, 0.02]}
+          position={[0, isSelected ? 0.062 : 0.046, 0.02]}
           scale={0.135}
           style={{ pointerEvents: "none", userSelect: "none" }}
         >

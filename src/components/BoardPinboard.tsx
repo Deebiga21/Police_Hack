@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowLeft,
   CheckCircle2,
   Copy,
-  Download,
   FileText,
-  Globe,
+  Image as ImageIcon,
   Network,
-  ShieldAlert,
+  Scale,
   Sliders,
 } from "lucide-react";
 import type {
@@ -16,11 +14,11 @@ import type {
   RedFlagCategory,
   VerificationStatus,
 } from "../types/kavalan";
+import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import { CorrelationGraph } from "./CorrelationGraph";
 
 interface BoardPinboardProps {
   caseItem: CaseRecord;
-  onBackToDesk: () => void;
   onVerifyCase: (
     caseId: string,
     status: VerificationStatus,
@@ -30,7 +28,6 @@ interface BoardPinboardProps {
   ) => Promise<void>;
   onUpdateWeights: (weights: Record<RedFlagCategory, number>) => Promise<void>;
   onGenerateNotice: (caseId: string, format: "docx" | "pdf") => Promise<string>;
-  onExportReport: (format: "csv" | "xlsx") => Promise<string>;
 }
 
 const FRAUD_CATEGORIES = [
@@ -43,28 +40,21 @@ const FRAUD_CATEGORIES = [
   "Benign / False Positive",
 ];
 
-const VERIFICATION_OPTIONS: VerificationStatus[] = [
-  "Confirmed",
-  "Rejected",
-  "Benign",
-  "Further Examination",
-];
-
-const ACTION_OPTIONS: RecommendedAction[] = [
-  "Notice",
-  "Block",
-  "Verify",
-  "Monitor",
-  "Other",
+const VERIFICATION_STAMPS: Array<{
+  value: VerificationStatus;
+  label: string;
+}> = [
+  { value: "Confirmed", label: "Confirm" },
+  { value: "Rejected", label: "Reject" },
+  { value: "Benign", label: "Benign" },
+  { value: "Further Examination", label: "Examine" },
 ];
 
 export function BoardPinboard({
   caseItem,
-  onBackToDesk,
   onVerifyCase,
   onUpdateWeights,
   onGenerateNotice,
-  onExportReport,
 }: BoardPinboardProps) {
   const [status, setStatus] = useState<VerificationStatus>(
     caseItem.verification.status
@@ -78,11 +68,14 @@ export function BoardPinboard({
   const [action, setAction] = useState<RecommendedAction>(
     caseItem.verification.action_recommended
   );
+  const [previewMode, setPreviewMode] = useState<"capture" | "gradcam">(
+    "gradcam"
+  );
   const [hashCopied, setHashCopied] = useState(false);
   const [evidenceViewed, setEvidenceViewed] = useState(
     caseItem.verification.status === "Confirmed"
   );
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [weights, setWeights] = useState<Record<RedFlagCategory, number>>({
@@ -100,8 +93,14 @@ export function BoardPinboard({
     setRemarks(caseItem.verification.reviewer_remarks);
     setAction(caseItem.verification.action_recommended);
     setEvidenceViewed(caseItem.verification.status === "Confirmed");
-    setActionMessage(null);
+    setStatusMessage(null);
   }, [caseItem]);
+
+  const gradCamUrl = getGradCamPreviewUrl(caseItem);
+  const activeThumbUrl =
+    previewMode === "gradcam"
+      ? gradCamUrl
+      : caseItem.capture.screenshot_path ?? gradCamUrl;
 
   const handleCopyHash = async () => {
     if (!caseItem.capture.screenshot_sha256) return;
@@ -122,414 +121,223 @@ export function BoardPinboard({
 
   const handleSaveVerification = async () => {
     setSaving(true);
-    setActionMessage(null);
+    setStatusMessage(null);
     try {
       await onVerifyCase(caseItem.id, status, category, remarks, action);
-      setActionMessage(`Verification saved: ${status}`);
+      setStatusMessage(`Officer decision recorded: ${status}`);
     } catch (err) {
-      setActionMessage(err instanceof Error ? err.message : "Save failed");
+      setStatusMessage(err instanceof Error ? err.message : "Save failed");
     } finally {
       setSaving(false);
     }
   };
 
   const handleNotice = async (format: "docx" | "pdf") => {
-    setActionMessage(null);
+    setStatusMessage(null);
     try {
       const path = await onGenerateNotice(caseItem.id, format);
-      setActionMessage(`Sec 79(3)(b) ${format.toUpperCase()} drafted: ${path}`);
+      setStatusMessage(`Sec 79(3)(b) ${format.toUpperCase()} ready: ${path}`);
     } catch (err) {
-      setActionMessage(err instanceof Error ? err.message : "Notice generation blocked");
-    }
-  };
-
-  const handleExport = async (format: "csv" | "xlsx") => {
-    setActionMessage(null);
-    try {
-      const path = await onExportReport(format);
-      setActionMessage(`Exported ${format.toUpperCase()} report: ${path}`);
-    } catch (err) {
-      setActionMessage(err instanceof Error ? err.message : "Export failed");
+      setStatusMessage(
+        err instanceof Error ? err.message : "Notice generation blocked"
+      );
     }
   };
 
   const isConfirmed = caseItem.verification.status === "Confirmed";
 
   return (
-    <div className="board-overlay">
-      <div className="board-frame">
-        {/* Board Header */}
-        <header className="board-header">
-          <div className="board-title-group">
-            <button
-              type="button"
-              className="btn-back-desk"
-              onClick={onBackToDesk}
-            >
-              <ArrowLeft size={16} />
-              Back to Desk
-            </button>
-            <div>
-              <div className="board-case-id">
-                <span>{caseItem.complaint_id}</span>
-                <span
-                  className={`risk-pill risk-${caseItem.website_risk.risk_level.toLowerCase()}`}
-                >
-                  {caseItem.website_risk.risk_level} ({caseItem.website_risk.red_flag_percentage}%)
-                </span>
-                <span className="advisory-pill">
-                  System assessment — not verified
-                </span>
-              </div>
-              <div className="board-domain">{caseItem.domain}</div>
-            </div>
-          </div>
-
-          <div className="board-export-actions">
-            <button
-              type="button"
-              className="btn-board-secondary"
-              onClick={() => handleExport("csv")}
-            >
-              <Download size={14} />
-              Export CSV
-            </button>
-            <button
-              type="button"
-              className="btn-board-secondary"
-              onClick={() => handleExport("xlsx")}
-            >
-              <Download size={14} />
-              Export XLSX
-            </button>
-            <button
-              type="button"
-              className="btn-board-primary"
-              disabled={!isConfirmed}
-              title={
-                isConfirmed
-                  ? "Generate Section 79(3)(b) DOCX"
-                  : "Officer must Confirm verification before generating notice"
-              }
-              onClick={() => handleNotice("docx")}
-            >
-              <FileText size={14} />
-              Sec 79(3)(b) DOCX
-            </button>
-            <button
-              type="button"
-              className="btn-board-primary"
-              disabled={!isConfirmed}
-              title={
-                isConfirmed
-                  ? "Generate Section 79(3)(b) PDF"
-                  : "Officer must Confirm verification before generating notice"
-              }
-              onClick={() => handleNotice("pdf")}
-            >
-              <FileText size={14} />
-              Sec 79(3)(b) PDF
-            </button>
-          </div>
-        </header>
-
-        {actionMessage && (
-          <div className="board-toast">{actionMessage}</div>
-        )}
-
-        {/* Pinboard Grid */}
-        <div className="board-grid">
-          {/* Card 1: Evidence Capture & SHA-256 */}
-          <section className="pin-card">
-            <div className="pin-head">
-              <span className="push-pin" />
-              <h3>Passive Capture & SHA-256 Evidence</h3>
-              <span className="status-tag">{caseItem.capture.status}</span>
-            </div>
-
-            {caseItem.capture.screenshot_path ? (
-              <img
-                src={caseItem.capture.screenshot_path}
-                alt={`Captured evidence of ${caseItem.domain}`}
-                className="evidence-img"
-                onLoad={() => setEvidenceViewed(true)}
-              />
-            ) : (
-              <div className="evidence-placeholder">
-                No screenshot available ({caseItem.capture.status})
-              </div>
-            )}
-
-            <div className="hash-box">
-              <div className="hash-label">
-                <span>SHA-256 Digest</span>
-                <button
-                  type="button"
-                  className="btn-icon-mini"
-                  onClick={handleCopyHash}
-                >
-                  <Copy size={12} />
-                  {hashCopied ? "Copied" : "Copy"}
-                </button>
-              </div>
-              <code className="hash-value">
-                {caseItem.capture.screenshot_sha256 ?? "N/A"}
-              </code>
-            </div>
-
-            <div className="meta-row">
-              <span>HTTP {caseItem.capture.http_status ?? "—"}</span>
-              <span>{caseItem.capture.page_title ?? "Untitled"}</span>
-            </div>
-            {caseItem.capture.visible_text_excerpt && (
-              <p className="excerpt-text">
-                “{caseItem.capture.visible_text_excerpt}”
-              </p>
-            )}
-          </section>
-
-          {/* Card 2: Extracted Indicators & Domain/DNS/SSL */}
-          <section className="pin-card">
-            <div className="pin-head">
-              <span className="push-pin pin-blue" />
-              <Globe size={15} />
-              <h3>Indicators & Domain / DNS / SSL Intel</h3>
-            </div>
-
-            <div className="intel-grid">
-              <div>
-                <span className="intel-k">Registrar</span>
-                <span className="intel-v">
-                  {caseItem.domain_intel.registrar ?? "Unknown"}
-                </span>
-              </div>
-              <div>
-                <span className="intel-k">Domain Age</span>
-                <span className="intel-v">
-                  {caseItem.domain_intel.domain_age_days !== null
-                    ? `${caseItem.domain_intel.domain_age_days} days`
-                    : "Unknown"}
-                </span>
-              </div>
-              <div>
-                <span className="intel-k">Resolved IPs</span>
-                <span className="intel-v mono">
-                  {caseItem.domain_intel.resolved_ips.join(", ") || "None"}
-                </span>
-              </div>
-              <div>
-                <span className="intel-k">Hosting / ASN</span>
-                <span className="intel-v">
-                  {caseItem.domain_intel.hosting_org ?? "—"} (
-                  {caseItem.domain_intel.asn ?? "—"})
-                </span>
-              </div>
-              <div>
-                <span className="intel-k">Nameservers</span>
-                <span className="intel-v mono">
-                  {caseItem.domain_intel.nameservers.join(", ") || "None"}
-                </span>
-              </div>
-              <div>
-                <span className="intel-k">SSL Issuer</span>
-                <span className="intel-v">
-                  {caseItem.domain_intel.ssl_issuer ?? "None"}
-                </span>
-              </div>
-            </div>
-
-            <div className="indicators-block">
-              <h4>Extracted Indicators</h4>
-              <div className="indicator-chips">
-                {caseItem.indicators.upi_ids.map((u) => (
-                  <span key={u} className="ind-chip chip-upi">
-                    UPI: {u}
-                  </span>
-                ))}
-                {caseItem.indicators.phones.map((p) => (
-                  <span key={p} className="ind-chip chip-phone">
-                    Tel: {p}
-                  </span>
-                ))}
-                {caseItem.indicators.telegram.map((t) => (
-                  <span key={t} className="ind-chip chip-tg">
-                    TG: {t}
-                  </span>
-                ))}
-                {caseItem.indicators.emails.map((e) => (
-                  <span key={e} className="ind-chip chip-mail">
-                    {e}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          {/* Card 3: Payment & Website Red Flags + Scoring Sliders */}
-          <section className="pin-card">
-            <div className="pin-head">
-              <span className="push-pin pin-amber" />
-              <ShieldAlert size={15} />
-              <h3>Payment & Website Red Flags</h3>
-              <span className="score-chip">
-                Pay Risk: {caseItem.payment_intel.payment_risk_score}/100
-              </span>
-            </div>
-
-            <div className="payment-summary">
-              <span>
-                Gateway: <strong>{caseItem.payment_intel.gateway ?? "None"}</strong>
-              </span>
-              <span>
-                Illegal Gateway:{" "}
-                <strong>{caseItem.payment_intel.illegal_gateway_indicator}</strong>
-              </span>
-            </div>
-
-            <ul className="flag-list">
-              {caseItem.payment_intel.payment_red_flags.map((pf) => (
-                <li key={pf.code} className="flag-item flag-pay">
-                  <div className="flag-top">
-                    <strong>{pf.label}</strong>
-                    <span>+{pf.weight}</span>
-                  </div>
-                  <p>{pf.reason}</p>
-                </li>
-              ))}
-              {caseItem.website_risk.website_red_flags.map((wf, idx) => (
-                <li key={`${wf.category}-${idx}`} className="flag-item">
-                  <div className="flag-top">
-                    <strong>
-                      [{wf.category}] {wf.label}
-                    </strong>
-                    <span>+{wf.weight}</span>
-                  </div>
-                  <p>{wf.reason}</p>
-                </li>
-              ))}
-            </ul>
-
-            <div className="weights-panel">
-              <div className="weights-title">
-                <Sliders size={13} />
-                <span>Configurable Scoring Weights</span>
-              </div>
-              <div className="sliders-grid">
-                {(Object.keys(weights) as RedFlagCategory[]).map((cat) => (
-                  <label key={cat} className="slider-row">
-                    <span>{cat}</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={40}
-                      value={weights[cat]}
-                      onChange={(e) =>
-                        void handleSliderChange(cat, Number(e.target.value))
-                      }
-                    />
-                    <span className="mono">{weights[cat]}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          {/* Card 4: Infrastructure Correlation Graph + HITL Verification */}
-          <section className="pin-card">
-            <div className="pin-head">
-              <span className="push-pin pin-green" />
-              <Network size={15} />
-              <h3>Infrastructure Correlation & Officer Verification</h3>
-            </div>
-
-            <CorrelationGraph
-              rootDomain={caseItem.domain}
-              relatedDomains={caseItem.related_domains}
-            />
-
-            <div className="verification-panel">
-              <div className="verify-header">
-                <h4>Human Verification (HITL)</h4>
-                <label className="evidence-check">
-                  <input
-                    type="checkbox"
-                    checked={evidenceViewed}
-                    onChange={(e) => setEvidenceViewed(e.target.checked)}
-                  />
-                  Screenshot & SHA-256 reviewed
-                </label>
-              </div>
-
-              <div className="stamp-row">
-                {VERIFICATION_OPTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    className={`stamp-btn ${status === opt ? "active" : ""} stamp-${opt
-                      .toLowerCase()
-                      .replace(/\s+/g, "-")}`}
-                    onClick={() => setStatus(opt)}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-
-              <div className="verify-fields">
-                <label>
-                  Verified Category
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    {FRAUD_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label>
-                  Recommended Action
-                  <select
-                    value={action}
-                    onChange={(e) =>
-                      setAction(e.target.value as RecommendedAction)
-                    }
-                  >
-                    {ACTION_OPTIONS.map((act) => (
-                      <option key={act} value={act}>
-                        {act}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="remarks-label">
-                Officer Remarks
-                <textarea
-                  rows={2}
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Record verification rationale, evidence notes, or override reason..."
-                />
-              </label>
-
-              <button
-                type="button"
-                className="btn-save-verify"
-                disabled={saving || (!evidenceViewed && status === "Confirmed")}
-                onClick={handleSaveVerification}
-              >
-                <CheckCircle2 size={15} />
-                {saving ? "Saving..." : "Record Officer Verification"}
-              </button>
-            </div>
-          </section>
+    <aside className="right-glass-dock" aria-label="Evidence and Legal Action">
+      {/* 1. Evidence Gallery (Grad-CAM) */}
+      <section className="dock-card">
+        <div className="dock-card-head">
+          <ImageIcon size={14} />
+          <h4>Evidence Gallery (Grad-CAM)</h4>
+          <span className="advisory-tag">System — Not Verified</span>
         </div>
-      </div>
-    </div>
+
+        <div className="evidence-preview-wrap">
+          <img
+            src={activeThumbUrl}
+            alt={`Evidence for ${caseItem.domain}`}
+            className="evidence-thumb-main"
+            onLoad={() => setEvidenceViewed(true)}
+          />
+          <div className="thumb-strip">
+            <button
+              type="button"
+              className={`thumb-btn ${previewMode === "gradcam" ? "active" : ""}`}
+              onClick={() => setPreviewMode("gradcam")}
+            >
+              <img src={gradCamUrl} alt="Grad-CAM Saliency" />
+              <span>Grad-CAM</span>
+            </button>
+            <button
+              type="button"
+              className={`thumb-btn ${previewMode === "capture" ? "active" : ""}`}
+              onClick={() => setPreviewMode("capture")}
+            >
+              <img
+                src={caseItem.capture.screenshot_path ?? gradCamUrl}
+                alt="Passive Capture"
+              />
+              <span>Capture</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="hash-strip">
+          <span className="mono hash-short">
+            SHA256: {caseItem.capture.screenshot_sha256?.slice(0, 22) ?? "N/A"}...
+          </span>
+          <button
+            type="button"
+            className="btn-copy-mini"
+            onClick={handleCopyHash}
+          >
+            <Copy size={11} />
+            {hashCopied ? "Copied" : "Copy"}
+          </button>
+        </div>
+      </section>
+
+      {/* 2. Infrastructure Correlation Graph */}
+      <section className="dock-card">
+        <div className="dock-card-head">
+          <Network size={14} />
+          <h4>Infrastructure Correlation</h4>
+          <span className="dock-mini-stat">
+            {caseItem.related_domains.length} links
+          </span>
+        </div>
+        <CorrelationGraph
+          rootDomain={caseItem.domain}
+          relatedDomains={caseItem.related_domains}
+        />
+      </section>
+
+      {/* 3. Scoring Sliders */}
+      <section className="dock-card">
+        <div className="dock-card-head">
+          <Sliders size={14} />
+          <h4>Red-Flag Weights</h4>
+          <span className="dock-mini-stat">
+            {caseItem.website_risk.red_flag_percentage}%
+          </span>
+        </div>
+        <div className="sliders-compact">
+          {(Object.keys(weights) as RedFlagCategory[]).map((cat) => (
+            <label key={cat} className="slider-compact-row">
+              <span>{cat}</span>
+              <input
+                type="range"
+                min={0}
+                max={40}
+                value={weights[cat]}
+                onChange={(e) =>
+                  void handleSliderChange(cat, Number(e.target.value))
+                }
+              />
+              <span className="mono">{weights[cat]}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      {/* 4. Legal Action: Sec 79(3)(b) Notice Generator + HITL Verification */}
+      <section className="dock-card">
+        <div className="dock-card-head">
+          <Scale size={14} />
+          <h4>Legal Action: Sec 79(3)(b) Notice</h4>
+        </div>
+
+        <label className="hitl-check-row">
+          <input
+            type="checkbox"
+            checked={evidenceViewed}
+            onChange={(e) => setEvidenceViewed(e.target.checked)}
+          />
+          <span>Evidence & SHA-256 verified by officer</span>
+        </label>
+
+        <div className="hitl-stamp-grid">
+          {VERIFICATION_STAMPS.map((s) => (
+            <button
+              key={s.value}
+              type="button"
+              className={`hitl-stamp ${status === s.value ? "active" : ""} stamp-${s.value
+                .toLowerCase()
+                .replace(/\s+/g, "-")}`}
+              onClick={() => setStatus(s.value)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="hitl-inputs">
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            aria-label="Verified Fraud Category"
+          >
+            {FRAUD_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <textarea
+            rows={2}
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder="Officer remarks / override rationale..."
+          />
+        </div>
+
+        <div className="legal-btn-row">
+          <button
+            type="button"
+            className="btn-hitl-save"
+            disabled={saving || (!evidenceViewed && status === "Confirmed")}
+            onClick={handleSaveVerification}
+          >
+            <CheckCircle2 size={13} />
+            {saving ? "Saving..." : "Save Decision"}
+          </button>
+          <button
+            type="button"
+            className="btn-notice-gen"
+            disabled={!isConfirmed}
+            title={
+              isConfirmed
+                ? "Draft Section 79(3)(b) DOCX"
+                : "Confirm verification first"
+            }
+            onClick={() => handleNotice("docx")}
+          >
+            <FileText size={13} />
+            DOCX
+          </button>
+          <button
+            type="button"
+            className="btn-notice-gen"
+            disabled={!isConfirmed}
+            title={
+              isConfirmed
+                ? "Draft Section 79(3)(b) PDF"
+                : "Confirm verification first"
+            }
+            onClick={() => handleNotice("pdf")}
+          >
+            <FileText size={13} />
+            PDF
+          </button>
+        </div>
+
+        {statusMessage && <div className="dock-toast">{statusMessage}</div>}
+      </section>
+    </aside>
   );
 }
