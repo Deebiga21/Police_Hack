@@ -1,32 +1,342 @@
-"""Passive, read-only evidence capture. Never clicks, types or submits; only GET/HEAD/OPTIONS leave."""
-import asyncio, hashlib, ipaddress, json, os, re, socket, uuid
+"""Track 1: URL Normalization, Passive Forensic Capture, and Infrastructure Intelligence.
+
+Obeys AGENTS.md §5 Passive-Only Ethical Analysis Constraints (P1-P14):
+- Never fills forms, submits credentials/OTPs, clicks buttons, or triggers payments.
+- Allows only GET/HEAD over http/https; blocks and logs POST/PUT/DELETE, downloads, and non-HTTP schemes.
+- SSRF Guard (P8) blocks loopback, RFC1918, link-local, CGNAT, multicast, and cloud-metadata IPs on
+  initial request and every redirect hop (unless KAVALAN_TEST_ALLOW_LOOPBACK=1 is set for tests).
+"""
+from __future__ import annotations
+
+import asyncio
+import difflib
+import hashlib
+import ipaddress
+import json
+import math
+import os
+import re
+import socket
+import ssl
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import cv2
+import dns.exception
+import dns.resolver
 import numpy as np
+import tldextract
+import whois as python_whois
+from cryptography import x509
+from cryptography.hazmat.backends import default_backend
 from playwright.async_api import Error as PWError, TimeoutError as PWTimeout, async_playwright
 
 DATA_DIR = Path(os.getenv("KAVALAN_DATA_DIR", Path(__file__).resolve().parent / "data"))
-ALLOW_PRIVATE = os.getenv("KAVALAN_ALLOW_PRIVATE") == "1"  # tests only
 TIMEOUT_MS = 30_000
 
-UPI_RE = re.compile(r"\b[\w.\-]{2,64}@(?:ok(?:axis|hdfcbank|icici|sbi)|ybl|ibl|axl|paytm|pt(?:yes|sbi|hdfc|axis)|apl|yapl|upi|sbi|icici|hdfcbank|axisbank|kotak|ikwik|freecharge|fbl|indus|barodampay|wa(?:axis|hdfcbank|icici|sbi)|jupiteraxis|naviaxis|slc)(?![\w.\-]*\w)", re.I)
-GATEWAYS = ("razorpay.com", "payu.in", "cashfree.com", "ccavenue.com", "instamojo.com", "billdesk.com",
-            "stripe.com", "paypal.com", "phonepe.com", "paytm.in", "securegw.paytm.in")
-CRYPTO_RE = re.compile(r"\b(?:bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b")
+UPI_RE = re.compile(
+    r"\b[\w.\-]{2,64}@(?:ok(?:axis|hdfcbank|icici|sbi)|ybl|ibl|axl|paytm|pt(?:yes|sbi|hdfc|axis)|"
+    r"apl|yapl|upi|sbi|icici|hdfcbank|axisbank|kotak|ikwik|freecharge|fbl|indus|barodampay|"
+    r"wa(?:axis|hdfcbank|icici|sbi)|jupiteraxis|naviaxis|slc)(?![\w.\-]*\w)",
+    re.I,
+)
+GATEWAYS = (
+    "razorpay.com",
+    "payu.in",
+    "cashfree.com",
+    "ccavenue.com",
+    "instamojo.com",
+    "billdesk.com",
+    "stripe.com",
+    "paypal.com",
+    "phonepe.com",
+    "paytm.in",
+    "securegw.paytm.in",
+)
+CRYPTO_RE = re.compile(
+    r"\b(?:bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b"
+)
+PHONE_RE = re.compile(r"(?:\+91[\-\s]?|0)?[6-9]\d{4}[\-\s]?\d{5}\b")
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+APK_RE = re.compile(r"https?://[^\s\"'<>]+\.apk(?:\?[^\s\"'<>]*)?", re.I)
+
+HIGH_RISK_TLDS = {"tk", "ml", "ga", "cf", "gq", "xyz", "top", "buzz", "click", "loan", "work", "vip", "icu", "cfd"}
+LURE_KEYWORDS = (
+    "kyc", "verify", "update", "ebill", "challan", "rto", "refund", "claim", "reward",
+    "bonus", "login", "secure", "account", "suspend", "blocked", "urgent", "customs", "parcel",
+)
+
+INDIAN_BRANDS: list[dict] = [
+    {"brand": "SBI", "official": ["onlinesbi.sbi", "sbi.co.in"], "tokens": ["sbi", "onlinesbi", "yono"]},
+    {"brand": "HDFC Bank", "official": ["hdfcbank.com"], "tokens": ["hdfc", "hdfcbank"]},
+    {"brand": "ICICI Bank", "official": ["icicibank.com"], "tokens": ["icici", "icicibank"]},
+    {"brand": "TNEB / TANGEDCO", "official": ["tangedco.org", "tnebnet.org"], "tokens": ["tneb", "tangedco", "ebill"]},
+    {"brand": "TN e-Sevai", "official": ["tnesevai.tn.gov.in"], "tokens": ["esevai", "tnesevai"]},
+    {"brand": "India Post", "official": ["indiapost.gov.in"], "tokens": ["indiapost", "dak", "parcel"]},
+    {"brand": "TRAI", "official": ["trai.gov.in"], "tokens": ["trai", "telecom"]},
+    {"brand": "Cyber Crime / I4C", "official": ["cybercrime.gov.in"], "tokens": ["cybercrime", "ncrp", "i4c"]},
+]
+
+_TLD_EXTRACT = tldextract.TLDExtract(suffix_list_urls=None)
+_CLOUD_METADATA_NET = ipaddress.ip_network("169.254.0.0/16")
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _allow_loopback() -> bool:
+    return os.getenv("KAVALAN_TEST_ALLOW_LOOPBACK") == "1" or os.getenv("KAVALAN_ALLOW_PRIVATE") == "1"
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def defang(url: str) -> str:
+    """Return a safely defanged representation of a URL for UI/notice display."""
+    s = str(url or "").strip()
+    s = re.sub(r"^https://", "hxxps://", s, flags=re.I)
+    s = re.sub(r"^http://", "hxxp://", s, flags=re.I)
+    parts = urlsplit(s)
+    if parts.netloc:
+        s = s.replace(parts.netloc, parts.netloc.replace(".", "[.]"), 1)
+    return s
+
+
+def normalize_url(raw_url: str) -> dict:
+    """Refang hxxp/[:] URLs, add missing scheme, and normalize punycode host."""
+    raw = str(raw_url or "").strip()
+    if not raw:
+        raise ValueError("Empty URL provided")
+    cleaned = raw.replace("[.]", ".").replace("(.)", ".")
+    was_refanged = cleaned != raw
+    cleaned = re.sub(r"^hxxps://", "https://", cleaned, flags=re.I)
+    cleaned = re.sub(r"^hxxp://", "http://", cleaned, flags=re.I)
+    if "://" not in cleaned:
+        cleaned = f"https://{cleaned}"
+    parts = urlsplit(cleaned)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.username:
+        raise ValueError("Only http(s) URLs without embedded credentials are accepted")
+
+    ascii_host = parts.hostname.encode("idna").decode("ascii").lower()
+    netloc = ascii_host if parts.port is None else f"{ascii_host}:{parts.port}"
+    normalized = urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+    return {
+        "raw_url": raw,
+        "normalized_url": normalized,
+        "defanged": defang(normalized),
+        "scheme": parts.scheme.lower(),
+        "host": ascii_host,
+        "was_refanged": was_refanged or raw != normalized,
+    }
+
+
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    freq = {ch: s.count(ch) for ch in set(s)}
+    n = len(s)
+    return round(-sum((c / n) * math.log2(c / n) for c in freq.values()), 3)
+
+
+def domain_features(host: str | None) -> dict:
+    """Extract registrable domain, subdomain depth, TLD risk, entropy, and lure keywords."""
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h:
+        return {
+            "registrable_domain": "",
+            "subdomain_depth": 0,
+            "tld": "",
+            "tld_risk": "low",
+            "label_entropy": 0.0,
+            "lure_keywords": [],
+            "is_punycode": False,
+        }
+    ext = _TLD_EXTRACT(h)
+    reg = f"{ext.domain}.{ext.suffix}".strip(".") if ext.suffix else ext.domain or h
+    sub_depth = len([p for p in ext.subdomain.split(".") if p]) if ext.subdomain else 0
+    tld = ext.suffix.lower()
+    lures = [kw for kw in LURE_KEYWORDS if kw in h]
+    return {
+        "registrable_domain": reg,
+        "subdomain_depth": sub_depth,
+        "tld": tld,
+        "tld_risk": "high" if tld in HIGH_RISK_TLDS else "standard",
+        "label_entropy": _shannon_entropy(ext.domain or h),
+        "lure_keywords": lures,
+        "is_punycode": "xn--" in h,
+    }
+
+
+def match_brands(host: str, title: str = "", text: str = "") -> dict:
+    """Detect typo-squatting / look-alike impersonation against Indian public/banking brands."""
+    h = (host or "").lower()
+    reg = domain_features(h)["registrable_domain"]
+    combined = f"{h} {title.lower()} {text[:1000].lower()}"
+    matches: list[dict] = []
+    official_brand: str | None = None
+
+    for b in INDIAN_BRANDS:
+        if reg in b["official"]:
+            official_brand = b["brand"]
+            continue
+        signals: list[str] = []
+        sim = 0.0
+        for tok in b["tokens"]:
+            if tok in h:
+                signals.append(f"domain_token:{tok}")
+                sim = max(sim, 0.85)
+            elif tok in combined:
+                signals.append(f"content_mention:{tok}")
+                sim = max(sim, 0.65)
+            else:
+                ratio = difflib.SequenceMatcher(None, tok, reg.split(".")[0]).ratio()
+                if ratio >= 0.78:
+                    signals.append(f"lookalike:{tok}")
+                    sim = max(sim, round(ratio, 2))
+        if signals:
+            matches.append({
+                "brand": b["brand"],
+                "official_domains": b["official"],
+                "signals": signals,
+                "similarity": round(sim, 2),
+            })
+
+    matches.sort(key=lambda m: -m["similarity"])
+    return {"official_brand": official_brand, "matches": matches}
+
+
+def _is_ip_allowed(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str.split("%")[0])
+    if _allow_loopback() and ip.is_loopback:
+        return True
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        return False
+    if ip in _CLOUD_METADATA_NET or ip in _CGNAT_NET:
+        return False
+    return ip.is_global
 
 
 def is_public(host: str) -> bool:
-    """True unless the host resolves to a non-public address. Unresolvable hosts pass (Chromium reports DNS failure)."""
-    if ALLOW_PRIVATE:
-        return True
+    """SSRF Guard (P8): True iff all resolved IPs are public (or loopback when test env flag is set)."""
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host.split("%")[0])
+        return _is_ip_allowed(str(ip))
+    except ValueError:
+        pass
     try:
         infos = socket.getaddrinfo(host, None)
     except (socket.gaierror, UnicodeError):
-        return True
-    return all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
+        return True  # Unresolvable hosts fail cleanly in Chromium with DNS Failure
+    return all(_is_ip_allowed(i[4][0]) for i in infos)
+
+
+def resolve_dns(host: str) -> dict:
+    """Resolve A, AAAA, NS, MX records and minimum TTL via dnspython."""
+    out = {"status": "ERROR", "a": [], "aaaa": [], "ns": [], "mx": [], "min_ttl": None}
+    if not host:
+        return out
+    res = dns.resolver.Resolver()
+    res.lifetime = 4.0
+    ttls: list[int] = []
+    any_ok = False
+    for rtype, key in (("A", "a"), ("AAAA", "aaaa"), ("NS", "ns"), ("MX", "mx")):
+        try:
+            ans = res.resolve(host, rtype)
+            any_ok = True
+            if ans.rrset is not None:
+                ttls.append(int(ans.rrset.ttl))
+            vals = [str(r.exchange if rtype == "MX" else r).rstrip(".") for r in ans]
+            out[key] = sorted(set(vals))
+        except (dns.exception.DNSException, ValueError):
+            continue
+    if any_ok:
+        out["status"] = "OK"
+        out["min_ttl"] = min(ttls) if ttls else None
+    return out
+
+
+def lookup_whois(domain: str) -> dict:
+    """Query WHOIS for registrar, dates, age, and privacy redaction."""
+    out = {
+        "status": "ERROR",
+        "registrar": None,
+        "domain_created_at": None,
+        "domain_expires_at": None,
+        "domain_age_days": None,
+        "privacy_redacted": False,
+    }
+    if not domain or domain in ("localhost", "127.0.0.1"):
+        return out
+    try:
+        w = python_whois.whois(domain)
+        created = w.creation_date[0] if isinstance(w.creation_date, list) else w.creation_date
+        expires = w.expiration_date[0] if isinstance(w.expiration_date, list) else w.expiration_date
+        now = datetime.now(timezone.utc)
+        if isinstance(created, datetime):
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            out["domain_created_at"] = created.isoformat()
+            out["domain_age_days"] = max(0, (now - created).days)
+        if isinstance(expires, datetime):
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            out["domain_expires_at"] = expires.isoformat()
+        out["registrar"] = str(w.registrar) if w.registrar else None
+        raw_text = str(w.text or w).lower()
+        out["privacy_redacted"] = any(tok in raw_text for tok in ("redacted", "privacy", "whoisguard", "proxy"))
+        out["status"] = "OK"
+    except Exception:
+        pass
+    return out
+
+
+def inspect_tls(host: str, port: int = 443, scheme: str = "https") -> dict:
+    """Inspect live TLS/SSL certificate metadata without modifying anything."""
+    out = {
+        "status": "NO_TLS" if scheme == "http" else "ERROR",
+        "issuer_org": None,
+        "issuer_cn": None,
+        "cert_age_days": None,
+        "hostname_match": None,
+        "is_self_signed": False,
+        "is_expired": False,
+    }
+    if scheme == "http" or not host or not is_public(host):
+        return out
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((host, port), timeout=5) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                der = ssock.getpeercert(binary_form=True)
+        cert = x509.load_der_x509_certificate(der, default_backend())
+        issuer_attrs = {a.oid._name: a.value for a in cert.issuer}
+        out["issuer_org"] = issuer_attrs.get("organizationName")
+        out["issuer_cn"] = issuer_attrs.get("commonName")
+        now = datetime.now(timezone.utc)
+        nb = cert.not_valid_before_utc
+        na = cert.not_valid_after_utc
+        out["cert_age_days"] = max(0, (now - nb).days)
+        out["is_expired"] = now > na
+        out["is_self_signed"] = cert.issuer == cert.subject
+        try:
+            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+            names = [n.lower() for n in san.value.get_values_for_type(x509.DNSName)]
+        except x509.ExtensionNotFound:
+            names = [a.value.lower() for a in cert.subject if a.oid._name == "commonName"]
+        h_low = host.lower()
+        out["hostname_match"] = any(
+            n == h_low or (n.startswith("*.") and h_low.endswith(n[1:]))
+            for n in names
+        )
+        out["status"] = "OK"
+    except Exception:
+        pass
+    return out
 
 
 def classify(status, url, text, has_password, has_captcha_frame, redirected):
@@ -38,7 +348,6 @@ def classify(status, url, text, has_password, has_captcha_frame, redirected):
         return "CAPTCHA"
     if short and re.search(r"(account|website|site|domain) (has been |is )?suspended", t):
         return "Suspended"
-    # A password box alone is NOT "Login Required": phishing pages are login forms.
     if status == 401 or (redirected and has_password and re.search(r"/(log-?in|sign-?in|auth)\b", urlsplit(url).path, re.I)):
         return "Login Required"
     if status and status >= 400:
@@ -78,52 +387,117 @@ def payment_intel(text, hosts, has_card_field, qr_payloads, links, url):
         (found["UPI"] and not gateway, "Direct UPI collection with no recognised payment gateway"),
         (qr_upi, "UPI QR code displayed on page"),
         (found["Crypto"], "Cryptocurrency payment referenced"),
-        (found["Gift Card"], "Gift card or voucher referenced"),
+        (found["Gift Card"], "Gift card or voucher payment referenced"),
         (re.search(r"(send|share|upload).{0,30}(screenshot|utr)", low), "Asks payer to send a screenshot or UTR"),
         (re.search(r"guaranteed (returns?|profit|income)|double your money", low), "Guaranteed-return claim"),
         (re.search(r"offer (ends|expires)|only \d+ (left|slots)|act now|within \d+ minutes", low), "Urgency pressure"),
         (has_card_field and not gateway, "Card fields with no recognised payment gateway"),
         (any(found.values()) and url.startswith("http://"), "Payment content served without HTTPS"),
     ]
-    return {"methods": [k for k, v in found.items() if v], "gateway_domain": gateway,
-            "upi_ids": upi_ids, "red_flags": [msg for cond, msg in checks if cond]}
+    return {
+        "methods": [k for k, v in found.items() if v],
+        "gateway_domain": gateway,
+        "upi_ids": upi_ids,
+        "red_flags": [msg for cond, msg in checks if cond],
+    }
 
 
 async def capture(url: str) -> dict:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
-        raise ValueError("Only http(s) URLs without embedded credentials are accepted")
-    if not await asyncio.to_thread(is_public, parts.hostname):
+    """Perform passive headless Chromium capture obeying AGENTS.md §5 rules P1-P14."""
+    norm = normalize_url(url)
+    target_url = norm["normalized_url"]
+    parts = urlsplit(target_url)
+    if not await asyncio.to_thread(is_public, parts.hostname or ""):
         raise ValueError("Private, loopback and reserved addresses are refused")
 
     cid = uuid.uuid4().hex
     folder = DATA_DIR / "captures" / cid
-    folder.mkdir(parents=True)
-    rec = {"capture_id": cid, "initial_url": url, "final_url": url, "redirect_chain": [url],
-           "http_status": None, "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "outcome": "Success", "error_detail": None, "screenshot_path": None, "screenshot_sha256": None,
-           "text_excerpt": "", "domain": parts.hostname, "ip_addresses": [], "qr_image_path": None,
-           "qr_payloads": [], "payment": {"methods": [], "gateway_domain": None, "upi_ids": [], "red_flags": []}}
-    hosts, chain, private_hit = set(), [], []
+    folder.mkdir(parents=True, exist_ok=True)
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    rec: dict = {
+        "capture_id": cid,
+        "initial_url": target_url,
+        "final_url": target_url,
+        "redirect_chain": [target_url],
+        "http_status": None,
+        "timestamp_utc": now_iso,
+        "captured_at": now_iso,
+        "outcome": "Success",
+        "error_detail": None,
+        "page_title": None,
+        "screenshot_path": None,
+        "screenshot_sha256": None,
+        "html_sha256": None,
+        "text_excerpt": "",
+        "domain": parts.hostname,
+        "ip_addresses": [],
+        "qr_image_path": None,
+        "qr_payloads": [],
+        "forms": [],
+        "passive_guard": {
+            "blocked_requests": [],
+            "downloads_blocked": [],
+            "dialogs_dismissed": [],
+        },
+        "contacts": {"phones": [], "emails": [], "apk_links": []},
+        "payment": {"methods": [], "gateway_domain": None, "upi_ids": [], "red_flags": []},
+    }
+    hosts: set[str] = set()
+    chain: list[str] = []
+    private_hit: list[str] = []
 
     async def guard(route):
         req = route.request
         u = urlsplit(req.url)
-        if req.method not in ("GET", "HEAD", "OPTIONS") or not await asyncio.to_thread(is_public, u.hostname or ""):
+        if u.scheme not in ("http", "https"):
+            rec["passive_guard"]["blocked_requests"].append({"url": req.url, "method": req.method, "reason": "disallowed_scheme"})
+            return await route.abort()
+        if req.method not in ("GET", "HEAD"):
+            rec["passive_guard"]["blocked_requests"].append({"url": req.url, "method": req.method, "reason": "state_changing_method"})
+            return await route.abort()
+        if u.path.lower().endswith(".apk"):
+            rec["passive_guard"]["downloads_blocked"].append({
+                "url": req.url,
+                "suggested_filename": Path(u.path).name,
+                "content_type": "application/vnd.android.package-archive",
+            })
+            return await route.abort()
+        if not await asyncio.to_thread(is_public, u.hostname or ""):
+            rec["passive_guard"]["blocked_requests"].append({"url": req.url, "method": req.method, "reason": "ssrf_guard"})
             return await route.abort()
         await route.continue_()
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         try:
-            ctx = await browser.new_context(accept_downloads=False, service_workers="block",
-                                            ignore_https_errors=True, locale="en-IN",
-                                            timezone_id="Asia/Kolkata", viewport={"width": 1366, "height": 900})
+            ctx = await browser.new_context(
+                accept_downloads=False,
+                service_workers="block",
+                ignore_https_errors=True,
+                locale="en-IN",
+                timezone_id="Asia/Kolkata",
+                viewport={"width": 1366, "height": 900},
+            )
             await ctx.route("**/*", guard)
             await ctx.route_web_socket("**/*", lambda ws: ws.close())
             page = await ctx.new_page()
-            page.on("dialog", lambda d: asyncio.ensure_future(d.dismiss()))
-            last = {}
+
+            def on_dialog(d):
+                rec["passive_guard"]["dialogs_dismissed"].append({"type": d.type, "message": d.message[:200]})
+                asyncio.ensure_future(d.dismiss())
+
+            def on_download(dl):
+                rec["passive_guard"]["downloads_blocked"].append({
+                    "url": dl.url,
+                    "suggested_filename": dl.suggested_filename,
+                    "content_type": "download_blocked",
+                })
+                asyncio.ensure_future(dl.cancel())
+
+            page.on("dialog", on_dialog)
+            page.on("download", on_download)
+            last: dict = {}
 
             def on_request(req):
                 hosts.add(urlsplit(req.url).hostname or "")
@@ -138,7 +512,7 @@ async def capture(url: str) -> dict:
             page.on("response", on_response)
             failed = None
             try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+                await page.goto(target_url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
                 try:
                     await page.wait_for_load_state("networkidle", timeout=8000)
                 except PWTimeout:
@@ -147,11 +521,15 @@ async def capture(url: str) -> dict:
                 failed = ("Timeout", "Navigation timed out")
             except PWError as e:
                 msg = e.message.splitlines()[0]
-                kind = ("DNS Failure" if "ERR_NAME_NOT_RESOLVED" in msg else
-                        "Timeout" if "TIMED_OUT" in msg else "Access Denied")
+                kind = (
+                    "DNS Failure"
+                    if "ERR_NAME_NOT_RESOLVED" in msg
+                    else "Timeout"
+                    if "TIMED_OUT" in msg
+                    else "Access Denied"
+                )
                 failed = (kind, msg)
 
-            # Redirect hops bypass route handlers, so re-check every hop and discard private content.
             for hop in chain:
                 if not await asyncio.to_thread(is_public, urlsplit(hop).hostname or ""):
                     private_hit.append(hop)
@@ -162,25 +540,44 @@ async def capture(url: str) -> dict:
             if res:
                 rec["http_status"] = res.status
                 addr = await res.server_addr()
-                if addr:
+                if addr and addr.get("ipAddress"):
                     rec["ip_addresses"] = [addr["ipAddress"]]
             if page.url.startswith(("http://", "https://")):
                 rec["final_url"] = page.url
-            rec["redirect_chain"] = list(dict.fromkeys([url, *chain, rec["final_url"]]))
+            rec["redirect_chain"] = list(dict.fromkeys([target_url, *chain, rec["final_url"]]))
             rec["domain"] = urlsplit(rec["final_url"]).hostname
 
             text, links, qr_payloads, has_pw, has_card, has_captcha = "", [], [], False, False, False
             if not failed or failed[0] == "Timeout":
                 try:
                     shot = await page.screenshot(full_page=True, type="png", timeout=20_000)
-                    (folder / "page.png").write_bytes(shot)
-                    rec["screenshot_path"] = str(folder / "page.png")
+                    shot_file = folder / "page.png"
+                    if not shot_file.exists():
+                        shot_file.write_bytes(shot)
+                    rec["screenshot_path"] = str(shot_file)
                     rec["screenshot_sha256"] = hashlib.sha256(shot).hexdigest()
+
+                    raw_html = await page.content()
+                    html_bytes = raw_html.encode("utf-8", errors="replace")
+                    html_file = folder / "page.html"
+                    if not html_file.exists():
+                        html_file.write_bytes(html_bytes)
+                    rec["html_sha256"] = hashlib.sha256(html_bytes).hexdigest()
+
+                    rec["page_title"] = (await page.title())[:200]
                     text = await page.inner_text("body", timeout=5000)
-                    links = await page.eval_on_selector_all("a[href^='upi:' i]", "e => e.map(a => a.href)")
+                    links = await page.eval_on_selector_all("a[href]", "e => e.map(a => a.href)")
                     has_pw = await page.locator("input[type=password]").count() > 0
-                    has_card = await page.locator("input[autocomplete^='cc-'], input[name*='cardnum' i], input[name*='card_num' i]").count() > 0
-                    has_captcha = any(re.search(r"recaptcha/api2|hcaptcha\.com|challenges\.cloudflare", f.url) for f in page.frames)
+                    has_card = (
+                        await page.locator(
+                            "input[autocomplete^='cc-'], input[name*='cardnum' i], input[name*='card_num' i]"
+                        ).count()
+                        > 0
+                    )
+                    has_captcha = any(
+                        re.search(r"recaptcha/api2|hcaptcha\.com|challenges\.cloudflare", f.url)
+                        for f in page.frames
+                    )
                     for el in (await page.query_selector_all("img, canvas, svg"))[:40]:
                         try:
                             box = await el.bounding_box()
@@ -193,21 +590,63 @@ async def capture(url: str) -> dict:
                         if values:
                             qr_payloads += values
                             if not rec["qr_image_path"] or values[0].lower().startswith("upi://"):
-                                (folder / "qr.png").write_bytes(png)
-                                rec["qr_image_path"] = str(folder / "qr.png")
+                                qr_file = folder / "qr.png"
+                                if not qr_file.exists():
+                                    qr_file.write_bytes(png)
+                                rec["qr_image_path"] = str(qr_file)
                 except PWError as e:
                     rec["error_detail"] = f"Partial capture: {e.message.splitlines()[0]}"
 
             if failed:
                 rec["outcome"], rec["error_detail"] = failed
             else:
-                rec["outcome"] = classify(rec["http_status"], rec["final_url"], text, has_pw, has_captcha,
-                                          rec["final_url"] != url)
+                rec["outcome"] = classify(
+                    rec["http_status"], rec["final_url"], text, has_pw, has_captcha, rec["final_url"] != target_url
+                )
             rec["text_excerpt"] = " ".join(text.split())[:2000]
             rec["qr_payloads"] = qr_payloads
+            rec["forms"] = [{"has_password_field": has_pw, "has_payment_field": has_card}] if (has_pw or has_card) else []
+            apk_links = sorted({u for u in [*links, *APK_RE.findall(text)] if u.lower().split("?")[0].endswith(".apk")})
+            rec["contacts"] = {
+                "phones": sorted(set(PHONE_RE.findall(text)))[:10],
+                "emails": sorted(set(EMAIL_RE.findall(text)))[:10],
+                "apk_links": apk_links[:10],
+            }
             rec["payment"] = payment_intel(text, hosts, has_card, qr_payloads, links, rec["final_url"])
         finally:
             await browser.close()
 
     (folder / "record.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
     return rec
+
+
+async def analyze(url: str) -> dict:
+    """Run full Track 1 passive URL intelligence + headless capture for board_agent.build_board."""
+    norm = normalize_url(url)
+    host = norm["host"]
+    dom_feat = domain_features(host)
+
+    dns_task = asyncio.to_thread(resolve_dns, host)
+    whois_task = asyncio.to_thread(lookup_whois, dom_feat["registrable_domain"])
+    tls_task = asyncio.to_thread(inspect_tls, host, 443, norm["scheme"])
+    cap_task = capture(norm["normalized_url"])
+
+    dns_res, whois_res, tls_res, cap_res = await asyncio.gather(
+        dns_task, whois_task, tls_task, cap_task
+    )
+    brand_res = match_brands(
+        cap_res.get("domain") or host,
+        cap_res.get("page_title") or "",
+        cap_res.get("text_excerpt") or "",
+    )
+
+    return {
+        "input": norm,
+        "domain": {"host": host, **dom_feat},
+        "brand": brand_res,
+        "dns": dns_res,
+        "whois": whois_res,
+        "tls": tls_res,
+        "capture": cap_res,
+        "contacts": cap_res.get("contacts") or {"phones": [], "emails": [], "apk_links": []},
+    }
