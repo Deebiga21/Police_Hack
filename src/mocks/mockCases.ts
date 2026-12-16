@@ -202,6 +202,8 @@ export const MOCK_CASES: CaseRecord[] = [
       reviewer_remarks: "",
       action_recommended: "Notice",
     },
+    narration_excerpt:
+      "Complainant received SMS claiming TNEB disconnection; clicked link and was prompted for instant UPI fee via pay-relay.invalid.",
   },
   {
     id: "case-002",
@@ -308,6 +310,26 @@ export const MOCK_CASES: CaseRecord[] = [
       reviewer_remarks: "Verified against 4 linked NCRP complaints from Coimbatore.",
       action_recommended: "Notice",
     },
+    transactions: [
+      {
+        id: "txn-201",
+        amount_inr: 25000,
+        timestamp: "2026-12-13T10:15:00Z",
+        upi_id: "apex.desk99@okicici",
+        beneficiary_label: "Mule Account A (Coimbatore)",
+        utr_ref: "634819204411",
+      },
+      {
+        id: "txn-202",
+        amount_inr: 75000,
+        timestamp: "2026-12-14T08:30:00Z",
+        upi_id: "apex.desk99@okicici",
+        beneficiary_label: "Mule Account B (IMPS Relay)",
+        utr_ref: "634901882734",
+      },
+    ],
+    narration_excerpt:
+      "Victim was added to Telegram VIP signals group and instructed to transfer Rs. 25,000 + Rs. 75,000 to rotating UPI VPA apex.desk99@okicici.",
   },
   {
     id: "case-003",
@@ -400,6 +422,7 @@ export const MOCK_CASES: CaseRecord[] = [
     },
     related_domains: [
       { domain: "express-parcel-duty.test", relation_type: "Shared IP" },
+      { domain: "tn-ebill-quickpay.test", relation_type: "Shared NS" },
     ],
     verification: {
       status: "Further Examination",
@@ -407,6 +430,9 @@ export const MOCK_CASES: CaseRecord[] = [
       reviewer_remarks: "CAPTCHA blocked full page capture; awaiting officer review.",
       action_recommended: "Verify",
     },
+    linked_complaint_ids: ["NCRP-2026-4135", "NCRP-2026-4141", "NCRP-2026-4148"],
+    narration_excerpt:
+      "Three separate complainants reported identical customs duty links resolving to 192.0.2.77 and express-parcel-duty.test.",
   },
   {
     id: "case-004",
@@ -491,5 +517,110 @@ export const MOCK_CASES: CaseRecord[] = [
       reviewer_remarks: "Verified legitimate event site; mistakenly typed in complaint.",
       action_recommended: "Other",
     },
+  },
+  {
+    id: "case-005",
+    complaint_id: "NCRP-2026-4182",
+    raw_url: "https://rto-echallan-verify.test/download/app",
+    final_url: "https://apk-mirror-rto.test/dl/rto-echallan-v4.apk",
+    domain: "rto-echallan-verify.test",
+    indicators: {
+      urls: [
+        "https://rto-echallan-verify.test/download/app",
+        "https://apk-mirror-rto.test/dl/rto-echallan-v4.apk",
+      ],
+      social_handles: [],
+      telegram: ["@rto_challan_bot"],
+      whatsapp: ["+91-90000-55119"],
+      emails: [],
+      phones: ["+91-90000-55119"],
+      upi_ids: [],
+    },
+    intel_status: "Blacklisted",
+    blacklist_status: "Confirmed Blacklisted",
+    blacklist_source: "TN-CyberWing-Malware-Watch",
+    capture: {
+      status: "Success",
+      http_status: 200,
+      screenshot_path: makeMockScreenshotDataUrl(
+        "RTO e-Challan APK Portal",
+        "rto-echallan-verify.test",
+        "#ef4444",
+        "Download RTO e-Challan verification APK to clear pending traffic fine.",
+        "MALWARE / APK DROPPER"
+      ),
+      screenshot_sha256:
+        "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      page_title: "Parivahan e-Challan Notice — Download App",
+      visible_text_excerpt:
+        "Pending vehicle challan Rs. 2,000. Install rto-echallan-v4.apk immediately to view photo evidence and pay.",
+      captured_at: "2026-12-15T11:20:00Z",
+    },
+    domain_intel: {
+      registrar: "AnonHost Registry",
+      created_at: "2026-12-10T04:00:00Z",
+      expires_at: "2027-12-10T04:00:00Z",
+      domain_age_days: 5,
+      nameservers: ["ns1.fastflux-dns.test", "ns2.fastflux-dns.test"],
+      mx_records: [],
+      resolved_ips: ["198.51.100.142", "198.51.100.143"],
+      hosting_org: "BulletProof Transit",
+      asn: "AS64555",
+      ssl_issuer: "Let's Encrypt R10",
+      ssl_valid_to: "2027-03-10T04:00:00Z",
+    },
+    payment_intel: {
+      modes: [],
+      gateway: null,
+      gateway_domain: null,
+      beneficiary_visible: false,
+      anonymous_indicator: true,
+      suspicious_indicator: true,
+      illegal_gateway_indicator: "Requires Verification",
+      upi_ids: [],
+      qr_image_path: null,
+      payment_red_flags: [],
+      payment_risk_score: 40,
+    },
+    website_risk: {
+      website_type: "Malicious APK Dropper",
+      fraud_type: "Malware / SMS Stealer APK",
+      ai_confidence: 0.96,
+      website_red_flags: [
+        {
+          category: "Content",
+          label: "Direct APK download impersonating government RTO",
+          weight: 30,
+          reason: "Serves sideloaded Android APK requesting SMS & install permissions.",
+        },
+        {
+          category: "Domain",
+          label: "Newly registered dropper domain (5 days)",
+          weight: 22,
+          reason: "Multi-A fast-flux DNS pointing to bulletproof ASN.",
+        },
+      ],
+      red_flag_percentage: 89,
+      risk_level: "Critical",
+    },
+    related_domains: [
+      { domain: "apk-mirror-rto.test", relation_type: "Redirect" },
+      { domain: "parivahan-fine-check.example", relation_type: "Look-alike" },
+    ],
+    verification: {
+      status: "Pending",
+      verified_category: null,
+      reviewer_remarks: "",
+      action_recommended: "Block",
+    },
+    apk_evidence: {
+      filename: "rto-echallan-v4.apk",
+      package_name: "com.rto.challan.helper.test",
+      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      download_url: "https://apk-mirror-rto.test/dl/rto-echallan-v4.apk",
+      permissions_flagged: ["READ_SMS", "RECEIVE_SMS", "REQUEST_INSTALL_PACKAGES"],
+    },
+    narration_excerpt:
+      "WhatsApp message sent fake traffic challan APK; passive capture intercepted download URL without writing binary to disk.",
   },
 ];

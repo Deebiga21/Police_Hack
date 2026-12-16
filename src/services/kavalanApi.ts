@@ -92,6 +92,77 @@ export async function ingestNcrpFile(filePath: string): Promise<CaseRecord[]> {
   );
 }
 
+export async function addCaseByUrl(
+  rawUrl: string,
+  complaintId?: string,
+  fraudType?: string
+): Promise<CaseRecord[]> {
+  return callTauriWithFallback<CaseRecord[]>(
+    "add_case_url",
+    { url: rawUrl, complaint_id: complaintId ?? null, fraud_type: fraudType ?? null },
+    () => {
+      const normalized = /^https?:\/\//i.test(rawUrl.trim())
+        ? rawUrl.trim()
+        : `https://${rawUrl.trim()}`;
+      let host = normalized;
+      try {
+        host = new URL(normalized).hostname || normalized;
+      } catch {
+        host = normalized.replace(/^https?:\/\//i, "").split("/")[0];
+      }
+      const nextNum = 44200 + mockStore.length;
+      const cid = complaintId?.trim() || `NCRP-2026-${nextNum}`;
+      const newCase: CaseRecord = {
+        ...structuredClone(MOCK_CASES[0]),
+        id: `case-${Date.now().toString(36)}`,
+        complaint_id: cid,
+        raw_url: normalized,
+        final_url: normalized,
+        domain: host,
+        indicators: {
+          urls: [normalized],
+          social_handles: [],
+          telegram: [],
+          whatsapp: [],
+          emails: [],
+          phones: [],
+          upi_ids: [],
+        },
+        intel_status: "New",
+        blacklist_status: "Suspected",
+        blacklist_source: null,
+        domain_intel: {
+          ...structuredClone(MOCK_CASES[0].domain_intel),
+          resolved_ips: ["198.51.100.99"],
+        },
+        payment_intel: {
+          ...structuredClone(MOCK_CASES[0].payment_intel),
+          upi_ids: [],
+          payment_red_flags: [],
+          payment_risk_score: 25,
+        },
+        website_risk: {
+          ...structuredClone(MOCK_CASES[0].website_risk),
+          website_type: fraudType?.trim() || "Suspected Cyber Fraud",
+          fraud_type: fraudType?.trim() || "Suspected Phishing / Fraud",
+          red_flag_percentage: 68,
+          risk_level: "High",
+        },
+        related_domains: [],
+        verification: {
+          status: "Pending",
+          verified_category: null,
+          reviewer_remarks: "",
+          action_recommended: "Verify",
+        },
+        narration_excerpt: `Added case ${cid} for URL ${normalized}.`,
+      };
+      mockStore = [newCase, ...mockStore];
+      return structuredClone(mockStore);
+    }
+  );
+}
+
 export async function verifyCase(
   caseId: string,
   status: VerificationStatus,

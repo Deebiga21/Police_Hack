@@ -7,8 +7,10 @@ import type {
   VerificationStatus,
 } from "./types/kavalan";
 import {
+  addCaseByUrl,
   exportCasesReport,
   generateNotice,
+  getCaseDetail,
   ingestNcrpFile,
   isUsingMockBackend,
   listCases,
@@ -19,6 +21,7 @@ import {
   InvestigationScene,
   type ViewMode,
 } from "./three/InvestigationScene";
+import { PhotoInvestigationRoom } from "./components/PhotoInvestigationRoom";
 import { TopBar, type HudPanelTab } from "./components/TopBar";
 import {
   TableEdgeControls,
@@ -33,7 +36,8 @@ export function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("All");
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [viewMode, setViewMode] = useState<ViewMode>("room");
+  const [use3DScene, setUse3DScene] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<HudPanelTab>("table");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
@@ -58,10 +62,17 @@ export function App() {
     [cases, activeCaseId]
   );
 
-  const handleSelectCase = (caseItem: CaseRecord) => {
+  const handleSelectCase = async (caseItem: CaseRecord) => {
     setActiveCaseId(caseItem.id);
     setViewMode("board");
     setActiveTab("board");
+    try {
+      const fresh = await getCaseDetail(caseItem.id);
+      setCases((prev) => prev.map((c) => (c.id === fresh.id ? fresh : c)));
+      setMockMode(isUsingMockBackend());
+    } catch {
+      // Keep existing caseItem if detail fetch fails
+    }
   };
 
   const handleSelectTab = (tab: HudPanelTab) => {
@@ -76,6 +87,15 @@ export function App() {
 
   const handleIngest = async (filePath: string) => {
     const updated = await ingestNcrpFile(filePath);
+    setCases(updated);
+    if (updated.length > 0) {
+      setActiveCaseId(updated[0].id);
+    }
+    setMockMode(isUsingMockBackend());
+  };
+
+  const handleAddCaseUrl = async (url: string, complaintId?: string) => {
+    const updated = await addCaseByUrl(url, complaintId);
     setCases(updated);
     if (updated.length > 0) {
       setActiveCaseId(updated[0].id);
@@ -109,14 +129,24 @@ export function App() {
 
   return (
     <div className="kavalan-shell">
-      {/* 3D Investigation Room, Wooden Desk & Green Pinboard */}
+      {/* Reference Photograph Investigation Room (default) or 3D Three.js Scene */}
       <div className="scene-layer">
-        <InvestigationScene
-          cases={filteredCases}
-          activeCase={activeCase}
-          viewMode={viewMode}
-          onSelectCase={handleSelectCase}
-        />
+        {use3DScene ? (
+          <InvestigationScene
+            cases={filteredCases}
+            activeCase={activeCase}
+            viewMode={viewMode}
+            onSelectCase={handleSelectCase}
+            onChangeViewMode={setViewMode}
+          />
+        ) : (
+          <PhotoInvestigationRoom
+            cases={filteredCases}
+            activeCase={activeCase}
+            onSelectCase={handleSelectCase}
+            onSwitchTo3D={() => setUse3DScene(true)}
+          />
+        )}
       </div>
 
       {/* Top Translucent Dark-Glass Bar */}
@@ -135,6 +165,7 @@ export function App() {
         onFilterChange={setRiskFilter}
         onSelectCase={handleSelectCase}
         onIngestFile={handleIngest}
+        onAddCaseUrl={handleAddCaseUrl}
       />
 
       {/* Right Dock: Evidence Gallery, Correlation Graph & Legal Action */}
@@ -164,7 +195,9 @@ export function App() {
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => setActiveTab(viewMode)}
+                onClick={() =>
+                  setActiveTab(viewMode === "board" ? "board" : "table")
+                }
               >
                 <X size={15} />
               </button>
