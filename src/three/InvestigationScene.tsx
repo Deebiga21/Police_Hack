@@ -21,6 +21,7 @@ import { CinematicLightingController } from "./lighting/CinematicLightingControl
 import { TableViewController } from "../components/room/TableViewController";
 import { EvidenceInspectionPanel } from "../components/room/EvidenceInspectionPanel";
 import { InvestigationNavigation } from "../components/room/InvestigationNavigation";
+import { Folder } from "../components/Folder/Folder";
 
 export type ViewMode = RoomViewpoint;
 
@@ -269,10 +270,8 @@ export function InvestigationScene({
     [number, number, number] | null
   >(null);
   const [isDraggingItem, setIsDraggingItem] = useState(false);
+  const [masterFolderOpen, setMasterFolderOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
-  const [folderOverrides, setFolderOverrides] = useState<
-    Record<string, [number, number, number]>
-  >({});
   const [zoomCommand, setZoomCommand] = useState<{
     id: number;
     type: "in" | "out" | "reset" | "fit";
@@ -306,33 +305,11 @@ export function InvestigationScene({
     }
     if (viewMode !== "table") {
       setFolderFocusPos(null);
+      setMasterFolderOpen(false);
     }
   }, [viewMode]);
 
-  const MAX_TABLE_FOLDERS = 12;
-  const tableCases = cases.slice(0, MAX_TABLE_FOLDERS);
-  const overflowCases = cases.slice(MAX_TABLE_FOLDERS);
-
-  const folderLayout = useMemo(() => {
-    const cols = tableCases.length <= 4 ? tableCases.length || 1 : 4;
-    const xSpacing = tableCases.length <= 4 ? 0.52 : 0.48;
-    const zSpacing = 0.34;
-    return tableCases.map((c, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const countInRow = Math.min(cols, tableCases.length - row * cols);
-      const xOffset = ((countInRow - 1) * xSpacing) / 2;
-      const x = col * xSpacing - xOffset;
-      const z = (tableCases.length <= 4 ? 0.68 : 0.44) + row * zSpacing;
-      const slightAngle = ((idx % 3) - 1) * 0.06;
-      const defaultPos: [number, number, number] = [x, 0.783, z];
-      return {
-        caseItem: c,
-        position: folderOverrides[c.id] ?? defaultPos,
-        rotationY: slightAngle,
-      };
-    });
-  }, [tableCases, folderOverrides]);
+  // All cases are placed inside the single Master Folder without any cap
 
   const handleSelectEvidenceNode = (
     node: EvidenceNode,
@@ -412,40 +389,83 @@ export function InvestigationScene({
           />
         )}
 
-        {folderLayout.map(({ caseItem, position, rotationY }) => (
+        {/* In Room view, show a single closed Master Folder mesh on the wooden desk */}
+        {viewMode === "room" && activeCase && (
           <CaseFolder3D
-            key={caseItem.id}
-            caseItem={caseItem}
-            position={position}
-            rotationY={rotationY}
-            isSelected={caseItem.id === activeCase?.id}
-            isInteractive={viewMode === "table" || viewMode === "room"}
-            onSelect={(c) => {
-              if (transitionTimerRef.current !== null) {
-                window.clearTimeout(transitionTimerRef.current);
-              }
-              setFolderFocusPos(null);
-              // 1. Select & animate folder lift/open on the table
-              onSelectCase(c, "table");
-              // 2. Smoothly transition camera to Green Investigation Board
-              transitionTimerRef.current = window.setTimeout(() => {
-                onChangeViewpoint("board");
-                transitionTimerRef.current = null;
-              }, 340);
-            }}
-            onMove={(caseId, newPos) =>
-              setFolderOverrides((prev) => ({ ...prev, [caseId]: newPos }))
-            }
-            onDraggingChange={setIsDraggingItem}
+            key={activeCase.id}
+            caseItem={activeCase}
+            position={[0, 0.783, 0.7]}
+            rotationY={-0.04}
+            isSelected={false}
+            isInteractive={true}
+            onSelect={() => onChangeViewpoint("table")}
           />
-        ))}
+        )}
       </Canvas>
+
+      {/* Table View: Single Interactive Master Folder that fans out all cases when clicked */}
+      {viewMode === "table" && (
+        <div
+          className="table-master-folder-stage"
+          data-no-pan="true"
+          onWheel={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <Folder
+            label={`NCRP CASE FILES (${cases.length})`}
+            mode="flap"
+            variant="solid"
+            color="#d4a359"
+            paperColor="#fffdf7"
+            tabPosition="left"
+            layout={cases.length > 4 ? "row" : "spread"}
+            size={1.25}
+            open={masterFolderOpen}
+            onOpenChange={setMasterFolderOpen}
+            zoomOnClick={false}
+            closeOnOutsideClick={false}
+            onItemClick={(_item, index) => {
+              const targetCase = cases[index];
+              if (!targetCase) return;
+              onSelectCase(targetCase, "board");
+            }}
+          >
+            {cases.map((c) => (
+              <div key={c.id} className="folder-case-file-card">
+                <div className="fcf-top">
+                  <span className="fcf-id">{c.complaint_id}</span>
+                  <span
+                    className={`fcf-risk risk-${c.website_risk.risk_level.toLowerCase()}`}
+                  >
+                    {c.website_risk.risk_level}
+                  </span>
+                </div>
+                <div className="fcf-domain">{c.domain}</div>
+                <div className="fcf-fraud">{c.website_risk.fraud_type}</div>
+                <div className="fcf-lines">
+                  <span className="fcf-line" style={{ width: "90%" }} />
+                  <span className="fcf-line" style={{ width: "72%" }} />
+                </div>
+                <div className="fcf-foot">
+                  <span>{c.website_risk.red_flag_percentage}% risk</span>
+                  <span>{c.verification.status}</span>
+                </div>
+              </div>
+            ))}
+          </Folder>
+          <div className="table-master-folder-hint">
+            {masterFolderOpen
+              ? "Click any case file to open its Investigation Board"
+              : "Click the Case Folder to fan out all case files"}
+          </div>
+        </div>
+      )}
 
       {/* Crisp 1x HUD Overlays */}
       {viewMode === "table" && (
         <TableViewController
           activeCase={activeCase}
-          overflowCases={overflowCases}
+          overflowCases={[]}
           totalCases={cases.length}
           isFolderFocused={folderFocusPos !== null}
           onFitAllFolders={() => {
