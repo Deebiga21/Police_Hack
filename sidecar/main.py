@@ -1,27 +1,51 @@
 """Kavalan sidecar API. Run: python main.py (binds 127.0.0.1:8765 only)."""
-import asyncio, json
-from typing import Literal
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import board_agent
 import capture as cap
 import notice_gen
 
-app = FastAPI(title="Kavalan Sidecar", version="1.0.0")
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])  # blocks DNS rebinding
+CONTRACT_VERSION = "1.0.0"
+
+app = FastAPI(title="Kavalan Sidecar", version=CONTRACT_VERSION)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 slots = asyncio.Semaphore(2)
 
-Classification = Literal["Phishing", "Investment Scam", "Fake Shopping", "Loan App Fraud", "Job Scam",
-                         "Impersonation", "Payment Fraud", "Other Cyber Fraud"]
-Rank = Literal["Deputy Inspector General of Police", "Inspector General of Police",
-               "Additional Director General of Police", "Director General of Police"]
+Classification = Literal[
+    "Phishing",
+    "Investment Scam",
+    "Fake Shopping",
+    "Loan App Fraud",
+    "Job Scam",
+    "Impersonation",
+    "Payment Fraud",
+    "Other Cyber Fraud",
+]
+Rank = Literal[
+    "Deputy Inspector General of Police",
+    "Inspector General of Police",
+    "Additional Director General of Police",
+    "Director General of Police",
+]
 
 
 class CaptureRequest(BaseModel):
-    url: str = Field(min_length=8, max_length=2048)
+    url: str = Field(min_length=4, max_length=2048)
+
+
+class AnalyzeUrlRequest(BaseModel):
+    url: str = Field(min_length=4, max_length=2048)
+    prior_indicators: list[dict[str, Any]] | None = None
+    use_llm: bool = True
 
 
 class NoticeRequest(BaseModel):
@@ -39,12 +63,30 @@ class NoticeRequest(BaseModel):
     officer_name: str = Field(min_length=2, max_length=100)
     officer_rank: Rank
     officer_designation: str = Field(min_length=2, max_length=200)
-    domain_intel: str = Field(default="", max_length=2000)  # registrar, host, ASN from WHOIS lookups
+    domain_intel: str = Field(default="", max_length=2000)
+
+
+def _check_playwright() -> bool:
+    try:
+        import playwright.async_api  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _check_template_loaded() -> bool:
+    tpl = Path(__file__).resolve().parent.parent / "docs" / "SECTION_79_TEMPLATE.md"
+    return tpl.is_file()
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "contract_version": CONTRACT_VERSION,
+        "playwright": _check_playwright(),
+        "template_loaded": _check_template_loaded(),
+    }
 
 
 @app.post("/capture")
@@ -56,14 +98,25 @@ async def capture_endpoint(body: CaptureRequest):
             raise HTTPException(422, str(e))
 
 
+@app.post("/analyze-url")
+async def analyze_url_endpoint(body: AnalyzeUrlRequest):
+    async with slots:
+        try:
+            analysis = await cap.analyze(body.url)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        board = await board_agent.build_board(
+            analysis, prior_indicators=body.prior_indicators, use_llm=body.use_llm
+        )
+        return {**board, "analysis": analysis}
+
+
 @app.post("/notice")
 def notice_endpoint(body: NoticeRequest):
-    # Evidence is read from disk by ID, so a client cannot substitute URLs or hashes.
-    record = cap.DATA_DIR / "captures" / body.capture_id / "record.json"
-    if not record.is_file():
-        raise HTTPException(404, "Unknown capture_id")
     try:
-        return notice_gen.generate(json.loads(record.read_text(encoding="utf-8")), body.model_dump())
+        return notice_gen.generate_from_capture(body.model_dump())
+    except FileNotFoundError:
+        raise HTTPException(404, "Unknown capture_id")
     except ValueError as e:
         raise HTTPException(422, str(e))
 
