@@ -133,40 +133,6 @@ export interface VerificationState {
   action_recommended: RecommendedAction;
 }
 
-export interface BoardNode {
-  id: string;
-  type: "center_note" | "polaroid" | "sticky_note" | "tag" | "card" | string;
-  label: string;
-  severity: "critical" | "warning" | "info" | string;
-  data: Record<string, unknown>;
-}
-
-export interface BoardEdge {
-  id: string;
-  source_id: string;
-  target_id: string;
-  relation_type: string;
-  strength: number;
-  evidence: string;
-}
-
-export interface TransactionRecord {
-  id: string;
-  amount_inr: number;
-  timestamp: string;
-  upi_id: string;
-  beneficiary_label: string;
-  utr_ref: string;
-}
-
-export interface ApkEvidence {
-  filename: string;
-  package_name: string;
-  sha256: string;
-  download_url: string;
-  permissions_flagged: string[];
-}
-
 export interface CaseRecord {
   id: string;
   complaint_id: string;
@@ -183,10 +149,4 @@ export interface CaseRecord {
   website_risk: WebsiteRisk;
   related_domains: RelatedDomain[];
   verification: VerificationState;
-  board_nodes?: BoardNode[];
-  board_edges?: BoardEdge[];
-  transactions?: TransactionRecord[];
-  apk_evidence?: ApkEvidence;
-  linked_complaint_ids?: string[];
-  narration_excerpt?: string;
 }

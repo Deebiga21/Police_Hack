@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, FolderOpen, Plus, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, FolderOpen, Upload } from "lucide-react";
 import type { CaseRecord, RiskLevel } from "../types/kavalan";
 
 export type RiskFilter = "All" | RiskLevel;
@@ -11,7 +11,6 @@ interface TableEdgeControlsProps {
   onFilterChange: (filter: RiskFilter) => void;
   onSelectCase: (caseItem: CaseRecord) => void;
   onIngestFile: (filePath: string) => Promise<void>;
-  onAddCaseUrl?: (url: string, complaintId?: string) => Promise<void>;
 }
 
 const FILTERS: Array<{ id: RiskFilter; label: string }> = [
@@ -29,13 +28,9 @@ export function TableEdgeControls({
   onFilterChange,
   onSelectCase,
   onIngestFile,
-  onAddCaseUrl,
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ingesting, setIngesting] = useState(false);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [newUrl, setNewUrl] = useState("");
-  const [newComplaintId, setNewComplaintId] = useState("");
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -141,94 +136,15 @@ export function TableEdgeControls({
           style={{ display: "none" }}
           onChange={handleFileChange}
         />
-
-        {showAddForm && onAddCaseUrl && (
-          <form
-            style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!newUrl.trim()) return;
-              setIngesting(true);
-              try {
-                await onAddCaseUrl(newUrl.trim(), newComplaintId.trim() || undefined);
-                setNewUrl("");
-                setNewComplaintId("");
-                setShowAddForm(false);
-              } finally {
-                setIngesting(false);
-              }
-            }}
-          >
-            <input
-              type="text"
-              placeholder="Suspect URL (e.g. https://fake-bank.test)"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-              style={{
-                padding: "6px 8px",
-                borderRadius: 6,
-                border: "1px solid rgba(148,163,184,0.35)",
-                background: "rgba(15,23,42,0.9)",
-                color: "#e2e8f0",
-                fontSize: 11,
-              }}
-            />
-            <div style={{ display: "flex", gap: 6 }}>
-              <input
-                type="text"
-                placeholder="NCRP ID (optional)"
-                value={newComplaintId}
-                onChange={(e) => setNewComplaintId(e.target.value)}
-                style={{
-                  flex: 1,
-                  padding: "6px 8px",
-                  borderRadius: 6,
-                  border: "1px solid rgba(148,163,184,0.35)",
-                  background: "rgba(15,23,42,0.9)",
-                  color: "#e2e8f0",
-                  fontSize: 11,
-                }}
-              />
-              <button
-                type="submit"
-                className="btn-ingest-full"
-                style={{ width: "auto", padding: "6px 12px" }}
-                disabled={ingesting || !newUrl.trim()}
-              >
-                Add
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div style={{ display: "flex", gap: 6 }}>
-          {onAddCaseUrl && (
-            <button
-              type="button"
-              className="btn-ingest-full"
-              style={{
-                flex: 0.75,
-                background: "rgba(30, 41, 59, 0.85)",
-                border: "1px solid rgba(148, 163, 184, 0.35)",
-              }}
-              onClick={() => setShowAddForm((v) => !v)}
-              disabled={ingesting}
-            >
-              <Plus size={14} />
-              Add Case
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn-ingest-full"
-            style={{ flex: 1 }}
-            disabled={ingesting}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={14} />
-            {ingesting ? "Ingesting..." : "Ingest CSV/XLSX"}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn-ingest-full"
+          disabled={ingesting}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload size={14} />
+          {ingesting ? "Ingesting NCRP File..." : "Ingest NCRP CSV/XLSX"}
+        </button>
       </div>
     </aside>
   );
