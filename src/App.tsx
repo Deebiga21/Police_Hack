@@ -15,10 +15,8 @@ import {
   updateScoringWeights,
   verifyCase,
 } from "./services/kavalanApi";
-import {
-  InvestigationScene,
-  type ViewMode,
-} from "./three/InvestigationScene";
+import { InvestigationScene } from "./three/InvestigationScene";
+import type { RoomViewpoint } from "./types/investigationRoom";
 import { TopBar, type HudPanelTab } from "./components/TopBar";
 import {
   TableEdgeControls,
@@ -33,7 +31,7 @@ export function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("All");
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [viewpoint, setViewpoint] = useState<RoomViewpoint>("room");
   const [activeTab, setActiveTab] = useState<HudPanelTab>("table");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
@@ -58,19 +56,31 @@ export function App() {
     [cases, activeCaseId]
   );
 
-  const handleSelectCase = (caseItem: CaseRecord) => {
+  const handleSelectCase = (
+    caseItem: CaseRecord,
+    nextViewpoint: RoomViewpoint = "board"
+  ) => {
     setActiveCaseId(caseItem.id);
-    setViewMode("board");
-    setActiveTab("board");
+    setViewpoint(nextViewpoint);
+    setActiveTab(nextViewpoint === "table" ? "table" : "board");
   };
 
   const handleSelectTab = (tab: HudPanelTab) => {
     setActiveTab(tab);
     setExportStatus(null);
     if (tab === "table") {
-      setViewMode("table");
+      setViewpoint("table");
     } else if (tab === "board") {
-      setViewMode("board");
+      setViewpoint("board");
+    }
+  };
+
+  const handleChangeViewpoint = (vp: RoomViewpoint) => {
+    setViewpoint(vp);
+    if (vp === "table" || vp === "room") {
+      setActiveTab("table");
+    } else if (vp === "board" || vp === "evidence") {
+      setActiveTab("board");
     }
   };
 
@@ -109,12 +119,13 @@ export function App() {
 
   return (
     <div className="kavalan-shell">
-      {/* 3D Investigation Room, Wooden Desk & Green Pinboard */}
+      {/* Dynamic 3D Police Investigation Room, Wooden Table & Green Board */}
       <div className="scene-layer">
         <InvestigationScene
           cases={filteredCases}
           activeCase={activeCase}
-          viewMode={viewMode}
+          viewMode={viewpoint}
+          onChangeViewpoint={handleChangeViewpoint}
           onSelectCase={handleSelectCase}
         />
       </div>
@@ -164,7 +175,13 @@ export function App() {
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => setActiveTab(viewMode)}
+                onClick={() =>
+                  setActiveTab(
+                    viewpoint === "board" || viewpoint === "evidence"
+                      ? "board"
+                      : "table"
+                  )
+                }
               >
                 <X size={15} />
               </button>

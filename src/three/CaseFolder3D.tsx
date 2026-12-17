@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import type { Group } from "three";
 import type { CaseRecord, RiskLevel } from "../types/kavalan";
@@ -10,7 +10,9 @@ interface CaseFolder3DProps {
   rotationY?: number;
   isSelected: boolean;
   isInteractive: boolean;
-  onSelect: (caseItem: CaseRecord) => void;
+  onSelect: (caseItem: CaseRecord, pos: [number, number, number]) => void;
+  onMove?: (caseId: string, newPos: [number, number, number]) => void;
+  onDraggingChange?: (dragging: boolean) => void;
 }
 
 const RISK_STYLES: Record<
@@ -50,32 +52,89 @@ export function CaseFolder3D({
   isSelected,
   isInteractive,
   onSelect,
+  onMove,
+  onDraggingChange,
 }: CaseFolder3DProps) {
   const groupRef = useRef<Group>(null);
+  const coverPivotRef = useRef<Group>(null);
   const [hovered, setHovered] = useState(false);
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+  }>({ active: false, moved: false, startX: 0, startY: 0 });
 
   const hasMonitorAlert = caseItem.intel_status === "Under Monitoring";
   const riskStyle = RISK_STYLES[caseItem.website_risk.risk_level];
   const highlighted = isSelected || (hovered && isInteractive);
 
   useFrame((_, delta) => {
-    if (!groupRef.current) return;
-    const targetY =
-      position[1] + (isSelected ? 0.08 : hovered && isInteractive ? 0.05 : 0);
-    groupRef.current.position.y +=
-      (targetY - groupRef.current.position.y) * Math.min(1, delta * 10);
+    const speed = Math.min(1, delta * 9);
+    if (groupRef.current) {
+      const targetY =
+        position[1] + (isSelected ? 0.022 : hovered && isInteractive ? 0.014 : 0);
+      const targetZ = position[2] + (isSelected ? 0.032 : 0);
+      groupRef.current.position.y +=
+        (targetY - groupRef.current.position.y) * speed;
+      groupRef.current.position.z +=
+        (targetZ - groupRef.current.position.z) * speed;
+    }
+    if (coverPivotRef.current) {
+      const targetRotX = isSelected ? -0.2 : hovered && isInteractive ? -0.05 : 0;
+      coverPivotRef.current.rotation.x +=
+        (targetRotX - coverPivotRef.current.rotation.x) * speed;
+    }
   });
+
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (!isInteractive) return;
+    e.stopPropagation();
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+    };
+    onDraggingChange?.(true);
+  };
+
+  const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
+    if (!dragRef.current.active || !isInteractive || !onMove) return;
+    const dist = Math.hypot(
+      e.clientX - dragRef.current.startX,
+      e.clientY - dragRef.current.startY
+    );
+    if (dist > 5) {
+      dragRef.current.moved = true;
+    }
+    if (dragRef.current.moved) {
+      e.stopPropagation();
+      const nx = Math.max(-1.02, Math.min(1.02, e.point.x));
+      const nz = Math.max(0.28, Math.min(1.12, e.point.z));
+      onMove(caseItem.id, [nx, position[1], nz]);
+    }
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!dragRef.current.active) return;
+    const wasMoved = dragRef.current.moved;
+    dragRef.current.active = false;
+    onDraggingChange?.(false);
+    if (!wasMoved && isInteractive) {
+      e.stopPropagation();
+      onSelect(caseItem, position);
+    }
+  };
 
   return (
     <group
       ref={groupRef}
       position={position}
       rotation={[0, rotationY, 0]}
-      onClick={(e) => {
-        if (!isInteractive) return;
-        e.stopPropagation();
-        onSelect(caseItem);
-      }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
       onPointerOver={(e) => {
         if (!isInteractive) return;
         e.stopPropagation();
@@ -84,115 +143,136 @@ export function CaseFolder3D({
       }}
       onPointerOut={() => {
         setHovered(false);
+        dragRef.current.active = false;
+        onDraggingChange?.(false);
         document.body.style.cursor = "auto";
       }}
     >
-      {/* Warm Amber Glow Ring when selected or hovered */}
+      {/* Subtle warm point light highlight on selected folder */}
+      {isSelected && (
+        <pointLight
+          position={[0, 0.22, 0.04]}
+          intensity={0.45}
+          distance={0.65}
+          color="#fbbf24"
+        />
+      )}
+
+      {/* Subtle selection ring */}
       {highlighted && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-          <ringGeometry args={[0.88, 1.0, 48]} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]}>
+          <ringGeometry args={[0.24, 0.265, 36]} />
           <meshStandardMaterial
             color="#f59e0b"
             emissive="#f59e0b"
-            emissiveIntensity={isSelected ? 1.8 : 1.1}
+            emissiveIntensity={isSelected ? 1.1 : 0.6}
             transparent
-            opacity={isSelected ? 0.85 : 0.55}
+            opacity={isSelected ? 0.65 : 0.38}
           />
         </mesh>
       )}
 
-      {/* Folder bottom flap */}
-      <mesh receiveShadow castShadow position={[0, 0.012, 0]}>
-        <boxGeometry args={[1.42, 0.024, 1.05]} />
+      {/* Folder Bottom Cover (0.38m x 0.006m x 0.27m) */}
+      <mesh receiveShadow castShadow position={[0, 0.003, 0]}>
+        <boxGeometry args={[0.38, 0.006, 0.27]} />
         <meshStandardMaterial
-          color={highlighted ? "#e5c68d" : "#d6b376"}
-          roughness={0.85}
-          metalness={0.05}
-        />
-      </mesh>
-
-      {/* Folder top-left index tab */}
-      <mesh receiveShadow castShadow position={[-0.42, 0.014, -0.56]}>
-        <boxGeometry args={[0.52, 0.02, 0.11]} />
-        <meshStandardMaterial
-          color={riskStyle.tab}
-          roughness={0.8}
-          metalness={0.05}
-        />
-      </mesh>
-
-      {/* Inner white evidence sheet peeking slightly */}
-      <mesh receiveShadow position={[0.02, 0.026, -0.02]}>
-        <boxGeometry args={[1.32, 0.008, 0.96]} />
-        <meshStandardMaterial color="#f8fafc" roughness={0.9} />
-      </mesh>
-
-      {/* Top manila cover (slightly angled open when selected) */}
-      <mesh
-        receiveShadow
-        castShadow
-        position={[0, isSelected ? 0.048 : 0.034, 0.02]}
-        rotation={[isSelected ? -0.06 : 0, 0, 0]}
-      >
-        <boxGeometry args={[1.4, 0.014, 1.0]} />
-        <meshStandardMaterial
-          color={highlighted ? "#ebd09c" : "#dec089"}
-          roughness={0.82}
+          color={highlighted ? "#e5c68d" : "#d4b073"}
+          roughness={0.84}
           metalness={0.04}
         />
       </mesh>
 
-      {/* Printed folder label on top surface */}
-      {isInteractive && (
-        <Html
-          transform
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[0, isSelected ? 0.062 : 0.046, 0.02]}
-          scale={0.135}
-          style={{ pointerEvents: "none", userSelect: "none" }}
-        >
-          <div className="folder-label-card">
-            <div className="folder-label-top">
-              <span className="folder-complaint-id">
-                {caseItem.complaint_id}
-              </span>
-              <div className="folder-badges">
-                {hasMonitorAlert && (
-                  <span
-                    className="folder-alert-dot"
-                    title="Monitoring Alert"
-                  />
-                )}
+      {/* Folder Top-Left Index Tab */}
+      <mesh receiveShadow castShadow position={[-0.105, 0.0035, -0.146]}>
+        <boxGeometry args={[0.14, 0.005, 0.028]} />
+        <meshStandardMaterial color={riskStyle.tab} roughness={0.8} />
+      </mesh>
+
+      {/* Stacked Internal Paper Sheets peeking out slightly */}
+      <mesh
+        receiveShadow
+        position={[0.008, 0.007, -0.006]}
+        rotation={[0, 0.02, 0]}
+      >
+        <boxGeometry args={[0.345, 0.0025, 0.248]} />
+        <meshStandardMaterial color="#f1f5f9" roughness={0.92} />
+      </mesh>
+      <mesh
+        receiveShadow
+        position={[-0.006, 0.0095, 0.004]}
+        rotation={[0, -0.018, 0]}
+      >
+        <boxGeometry args={[0.342, 0.0025, 0.244]} />
+        <meshStandardMaterial color="#fffef5" roughness={0.92} />
+      </mesh>
+      <mesh receiveShadow position={[0.004, 0.012, -0.002]}>
+        <boxGeometry args={[0.338, 0.0025, 0.24]} />
+        <meshStandardMaterial color="#f8fafc" roughness={0.9} />
+      </mesh>
+
+      {/* Articulated Hinged Top Manila Cover (pivots at back spine z = -0.135) */}
+      <group ref={coverPivotRef} position={[0, 0.014, -0.135]}>
+        <mesh receiveShadow castShadow position={[0, 0, 0.135]}>
+          <boxGeometry args={[0.375, 0.0045, 0.265]} />
+          <meshStandardMaterial
+            color={highlighted ? "#ebd09c" : "#dec089"}
+            roughness={0.82}
+            metalness={0.04}
+          />
+        </mesh>
+
+        {/* Crisp Printed Folder Label on Top Cover */}
+        {isInteractive && (
+          <Html
+            transform
+            zIndexRange={[5, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, 0.0035, 0.135]}
+            scale={0.048}
+            style={{ pointerEvents: "none", userSelect: "none" }}
+          >
+            <div
+              className={`folder-3d-label ${isSelected ? "selected" : ""}`}
+              style={{ borderColor: riskStyle.border }}
+            >
+              <div className="folder-3d-top">
+                <span className="folder-3d-id">{caseItem.complaint_id}</span>
                 <span
-                  className="folder-risk-badge"
+                  className="folder-3d-risk"
                   style={{
                     backgroundColor: riskStyle.bg,
                     color: riskStyle.text,
-                    border: `1px solid ${riskStyle.border}`,
+                    borderColor: riskStyle.border,
                   }}
                 >
-                  {caseItem.website_risk.risk_level}
+                  {caseItem.website_risk.risk_level} •{" "}
+                  {caseItem.website_risk.red_flag_percentage}%
                 </span>
               </div>
-            </div>
-
-            <div className="folder-domain">{caseItem.domain}</div>
-
-            <div className="folder-meta-row">
-              <span className="folder-fraud-type">
+              <div className="folder-3d-domain">{caseItem.domain}</div>
+              <div className="folder-3d-fraud">
                 {caseItem.website_risk.fraud_type}
-              </span>
-              <span className="folder-risk-pct">
-                {caseItem.website_risk.red_flag_percentage}% risk
-              </span>
+              </div>
+              <div className="folder-3d-bottom">
+                <span>{caseItem.verification.status}</span>
+                {hasMonitorAlert && (
+                  <span className="folder-3d-alert">MONITOR</span>
+                )}
+              </div>
             </div>
+          </Html>
+        )}
+      </group>
 
-            <div className="folder-footer-row">
-              <span>Status: {caseItem.verification.status}</span>
-              <span>
-                {hasMonitorAlert ? "Monitoring Active" : caseItem.intel_status}
-              </span>
-            </div>
+      {/* Hover Case Summary Tooltip */}
+      {hovered && isInteractive && (
+        <Html
+          position={[0, 0.16, 0]}
+          center
+          style={{ pointerEvents: "none" }}
+        >
+          <div className="board-floating-tooltip">
+            {caseItem.complaint_id} • {caseItem.raw_url} ({caseItem.capture.status})
           </div>
         </Html>
       )}

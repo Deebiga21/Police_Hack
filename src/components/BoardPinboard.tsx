@@ -5,6 +5,8 @@ import {
   FileText,
   Image as ImageIcon,
   Network,
+  PanelRightClose,
+  PanelRightOpen,
   Scale,
   Sliders,
 } from "lucide-react";
@@ -77,6 +79,7 @@ export function BoardPinboard({
   );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isOpen, setIsOpen] = useState(true);
 
   const [weights, setWeights] = useState<Record<RedFlagCategory, number>>({
     Domain: 20,
@@ -146,8 +149,45 @@ export function BoardPinboard({
 
   const isConfirmed = caseItem.verification.status === "Confirmed";
 
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        className="right-dock-toggle"
+        onClick={() => setIsOpen(true)}
+        title="Open Evidence & Legal Action"
+        aria-label="Open Evidence & Legal Action"
+        aria-expanded={false}
+      >
+        <span className="left-dock-toggle-count">{caseItem.complaint_id}</span>
+        <span>Evidence & Actions</span>
+        <PanelRightOpen size={15} />
+      </button>
+    );
+  }
+
   return (
     <aside className="right-glass-dock" aria-label="Evidence and Legal Action">
+      <div className="right-dock-header">
+        <div className="dock-title">
+          <Scale size={14} />
+          <span>EVIDENCE & ACTIONS</span>
+        </div>
+        <div className="dock-header-actions">
+          <span className="dock-count">{caseItem.complaint_id}</span>
+          <button
+            type="button"
+            className="dock-close-btn"
+            onClick={() => setIsOpen(false)}
+            title="Close Evidence & Legal Action"
+            aria-label="Close Evidence & Legal Action"
+            aria-expanded={true}
+          >
+            <PanelRightClose size={14} />
+          </button>
+        </div>
+      </div>
+
       {/* 1. Evidence Gallery (Grad-CAM) */}
       <section className="dock-card">
         <div className="dock-card-head">
