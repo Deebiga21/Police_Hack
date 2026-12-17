@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::error::{KavalanError, Result};
 use rusqlite::Connection;
 use serde_json;

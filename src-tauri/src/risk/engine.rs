@@ -29,6 +29,7 @@ pub fn compute_payment_risk(
     score.min(100.0)
 }
 
+#[allow(dead_code)]
 pub fn compute_red_flag_percentage(
     website_red_flags: &[WebsiteRedFlag],
 ) -> f64 {

@@ -38,14 +38,18 @@ export function TableEdgeControls({
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [ingestError, setIngestError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(true);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIngesting(true);
+    setIngestError(null);
     try {
       await onIngestFile(file.name);
+    } catch (err) {
+      setIngestError(err instanceof Error ? err.message : "Failed to ingest NCRP file");
     } finally {
       setIngesting(false);
       e.target.value = "";
@@ -90,6 +94,16 @@ export function TableEdgeControls({
           </button>
         </div>
       </div>
+
+      {ingestError && (
+        <div
+          className="dock-toast"
+          role="alert"
+          style={{ borderColor: "#ef4444", color: "#fecaca", background: "rgba(127, 29, 29, 0.45)", margin: "0 0 8px" }}
+        >
+          {ingestError}
+        </div>
+      )}
 
       {/* Scrollable Complaint Cards */}
       <div className="queue-list">

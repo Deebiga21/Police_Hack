@@ -60,6 +60,7 @@ fn parse_csv(file_path: &str) -> Result<Vec<CaseRecord>> {
     Ok(all_records)
 }
 
+#[allow(dead_code)]
 fn parse_sheet_rows(range: calamine::DataType) -> Result<Vec<CaseRecord>> {
     // calamine::Range is an iterator of rows; we need the actual range type
     // Use the Range type from calamine

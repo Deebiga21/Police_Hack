@@ -178,3 +178,30 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
   - Full 3D Investigation Room & Green Board UI (`npm run dev` / Tauri) with HITL H1/H2/H4/H5 gates and clear error alerts.
   - Python Sidecar (`127.0.0.1:8765`) with Playwright passive capture, calibrated `url_lexical_hist_gbdt` scorer, `qwen3:8b-8k` (`think: False`, `num_ctx: 8192`), DOCX/PDF Section 79(3)(b) notice rendering, and optional `X-Kavalan-Token` auth.
   - Rust Core (`src-tauri/`) with SQLite schema, NCRP ingestion, risk scoring, H1/H2/H4/H5 gates, and contract-versioned sidecar client.
+
+---
+
+## 8. Phase 7 — Desktop Packaging, Warning Sweep & Demo Launcher
+
+### Changes Implemented
+1. **Rust Compiler Warning Sweep (`src-tauri/src/`):**
+   - Added targeted `#[allow(dead_code)]` / `#![allow(dead_code)]` on reserved modules/items (`db::snapshots`, `db::blacklist`, `db::audit`, `error::KavalanError`, `ingest::ncrp`, `intel::blacklist_check`, `intel::sidecar_client::HealthResponse`, `intel::correlation`, `ollama::client`, `risk::engine`).
+   - `cargo check` and `cargo test` now compile with **0 warnings** and **0 errors**.
+2. **Frontend Offline/Error Edge-Case Polish (`src/components/TableEdgeControls.tsx`):**
+   - Added `try ... catch` + `ingestError` `role="alert"` banner to `handleFileChange` so NCRP ingestion errors surface cleanly instead of failing silently.
+3. **One-Click Demo Launcher & Cleanup (`scripts/start_kavalan.ps1`, `scripts/stop_kavalan.ps1`, `.gitignore`):**
+   - `start_kavalan.ps1`: Checks Ollama (`127.0.0.1:11434`) & `qwen3:8b-8k`, generates/reads `KAVALAN_SIDECAR_TOKEN`, starts `uvicorn main:app` on `127.0.0.1:8765`, polls `/health`, launches `kavalan.exe` (or `npm run tauri dev` with `-Dev`), and stops the sidecar cleanly on exit.
+   - `stop_kavalan.ps1`: Terminates tracked `.sidecar.pid` and clears port `8765`.
+   - Added `*.pid` to `.gitignore`.
+4. **Standalone Windows Desktop Build (`npm run tauri build -- --no-bundle`):**
+   - Inspected `src-tauri/tauri.conf.json` (`Kavalan`, `com.tnpolice.kavalan`, `1440x900`, icons in `src-tauri/icons/`).
+   - **Built executable:** `Y:\programs folder\TN Police hack\main\src-tauri\target\release\kavalan.exe` (`9,726,976` bytes / ~9.28 MB, `0` errors).
+5. **Demo Runbook (`docs/DEMO_RUNBOOK.md`):**
+   - Added 1-command launch instructions, 3-minute live judge demo script, and troubleshooting table.
+
+### Final Verification Results (Phase 7)
+- `sidecar\.venv\Scripts\python.exe -m pytest -v sidecar/tests/test_sidecar.py`: **7 passed, 0 failed**
+- `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
+- `cargo check` (`src-tauri/`): **PASS** (0 errors, **0 warnings**)
+- `cargo test` (`src-tauri/`): **14 passed, 0 failed**
+- `npm run tauri build -- --no-bundle`: **PASS** (`src-tauri\target\release\kavalan.exe`, `9,726,976` bytes)

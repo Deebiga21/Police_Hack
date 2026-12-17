@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::contracts::case_record::RelatedDomain;
 
 use levenshtein::levenshtein;

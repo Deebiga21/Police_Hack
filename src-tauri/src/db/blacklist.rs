@@ -23,6 +23,7 @@ pub fn blacklist_status(conn: &Connection, domain: &str) -> Result<String> {
     }
 }
 
+#[allow(dead_code)]
 pub fn add_to_blacklist(conn: &Connection, domain: &str, source: &str, reason: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO local_blacklist (domain, source, reason) VALUES (?1, ?2, ?3)",
@@ -31,6 +32,7 @@ pub fn add_to_blacklist(conn: &Connection, domain: &str, source: &str, reason: &
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn list_blacklist(conn: &Connection) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT domain, source, reason FROM local_blacklist WHERE active = 1"

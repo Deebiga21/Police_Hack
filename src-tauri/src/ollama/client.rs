@@ -117,6 +117,7 @@ impl OllamaClient {
         Ok(resp.response)
     }
 
+    #[allow(dead_code)]
     pub fn is_available(&self) -> bool {
         let url = format!("{}/api/tags", self.config.endpoint);
         self.http.get(&url).send().is_ok()
@@ -132,6 +133,7 @@ impl Default for OllamaClient {
     }
 }
 
+#[allow(dead_code)]
 pub fn ollama_offline_fallback<T, F: FnOnce() -> T>(_prompt: &str, fallback: F) -> T {
     // Graceful degradation: if Ollama is unavailable, use the rule-based fallback
     fallback()

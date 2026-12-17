@@ -1,6 +1,7 @@
 use crate::error::Result;
 use rusqlite::Connection;
 
+#[allow(dead_code)]
 pub struct AuditEntry {
     pub id: i64,
     pub case_id: Option<String>,
@@ -10,6 +11,7 @@ pub struct AuditEntry {
     pub created_at: String,
 }
 
+#[allow(dead_code)]
 pub fn list_audit(conn: &Connection, case_id: Option<&str>, limit: i64) -> Result<Vec<AuditEntry>> {
     let query = match case_id {
         Some(_cid) => "SELECT id, case_id, action, row_hash, payload, created_at FROM audit_log

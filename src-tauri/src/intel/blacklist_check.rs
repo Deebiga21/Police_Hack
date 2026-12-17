@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::db::blacklist;
 use crate::error::Result;
 use rusqlite::Connection;

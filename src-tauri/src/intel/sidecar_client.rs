@@ -30,6 +30,7 @@ struct NoticeContractResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 pub struct HealthResponse {
     pub status: String,
     pub contract_version: String,
