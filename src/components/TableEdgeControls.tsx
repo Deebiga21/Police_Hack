@@ -1,5 +1,12 @@
 import { useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, FolderOpen, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Upload,
+} from "lucide-react";
 import type { CaseRecord, RiskLevel } from "../types/kavalan";
 
 export type RiskFilter = "All" | RiskLevel;
@@ -31,6 +38,7 @@ export function TableEdgeControls({
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [isOpen, setIsOpen] = useState(true);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -44,6 +52,23 @@ export function TableEdgeControls({
     }
   };
 
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        className="left-dock-toggle"
+        onClick={() => setIsOpen(true)}
+        title="Open Case Ingestion & Queue"
+        aria-label="Open Case Ingestion & Queue"
+        aria-expanded={false}
+      >
+        <PanelLeftOpen size={15} />
+        <span>Case Queue</span>
+        <span className="left-dock-toggle-count">{cases.length}</span>
+      </button>
+    );
+  }
+
   return (
     <aside className="left-glass-dock" aria-label="Case Ingestion and Queue">
       <div className="dock-header">
@@ -51,7 +76,19 @@ export function TableEdgeControls({
           <FolderOpen size={14} />
           <span>CASE INGESTION & QUEUE</span>
         </div>
-        <span className="dock-count">{cases.length} Cases</span>
+        <div className="dock-header-actions">
+          <span className="dock-count">{cases.length} Cases</span>
+          <button
+            type="button"
+            className="dock-close-btn"
+            onClick={() => setIsOpen(false)}
+            title="Close Case Queue"
+            aria-label="Close Case Queue"
+            aria-expanded={true}
+          >
+            <PanelLeftClose size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable Complaint Cards */}
