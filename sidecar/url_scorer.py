@@ -102,7 +102,8 @@ def _get_model() -> Any:
         _model_load_attempted = True
         try:
             if MODEL_PATH.is_file():
-                _model = joblib.load(MODEL_PATH)
+                loaded = joblib.load(MODEL_PATH)
+                _model = loaded["model"] if isinstance(loaded, dict) and "model" in loaded else loaded
         except Exception:
             _model = None
     return _model

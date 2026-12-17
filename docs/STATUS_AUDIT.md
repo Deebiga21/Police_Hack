@@ -1,0 +1,112 @@
+# Kavalan — Unattended Integration & Status Audit
+
+**Audit Date:** 2026-12-17  
+**Branch:** `main` (safety backup at `backup/pre-unattended-merge`)  
+**Scope:** Full branch integration, ML/Ollama readiness, Python sidecar + Frontend + Rust backend verification, and gap analysis against `AGENTS.md` and `docs/CONTRACTS.md`.
+
+---
+
+## 1. Git Summary
+
+### Safety Backup & Local Pre-Merge Commit
+- Created safety branch `backup/pre-unattended-merge` at `c39fd3c` before any merges.
+- Updated `.gitignore` to block `*.joblib`, `scripts/data/raw/`, and `data/raw/` so large ML binaries and raw datasets (`malicious_phish.csv`, `dataset_full.csv`) are never committed.
+- Committed clean local changes on `main` as `d3a08be` (`feat(sidecar): integrate URL ML scorer and qwen3:8b-8k board agent config`):
+  - `.gitignore`
+  - `scripts/train_url_classifier.py`
+  - `sidecar/board_agent.py`
+  - `sidecar/models/training_metrics.json`
+  - `sidecar/url_scorer.py`
+
+### Branch Integration (`--no-ff` into `main`)
+| Remote Branch | Tip Commit | Merge Result | Conflicts |
+|---|---|---|---|
+| `origin/feat/backend` | `6298d19` | Already merged in `72d11ec` (`0` unmerged commits) | None |
+| `origin/feat/scripts` | `e5ca5d3` | Merged cleanly (`scripts/DATASET_EVALUATION.md`, `scripts/fetch_useful_datasets.py`, `.gitignore`) | None |
+| `origin/feat/sidecar` | `dc2d1eb` | Merged cleanly (`sidecar/capture.py`, `sidecar/main.py`) | None |
+| `origin/frontend` | `9306dd3` | Merged cleanly (32 files: 3D investigation room, lighting, `Folder`, `boardGraphBuilder.ts`, `package.json`, `package-lock.json`) | None |
+
+Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `sidecar/board_agent.py` (`qwen3:8b-8k`, `"think": False`, `"num_ctx": 8192`, `ml_assessment` / `ml_risk_score`).
+
+---
+
+## 2. What Works Right Now
+
+### ML Artifacts & URL Scorer (`sidecar/`)
+- **Artifacts verified present:**
+  - `sidecar/models/url_lexical_model.joblib` (1,826,808 bytes)
+  - `sidecar/models/mendeley_full_model.joblib` (1,843,194 bytes)
+  - `sidecar/models/training_metrics.json` (230 bytes)
+- **Bug found & fixed in `sidecar/url_scorer.py`:** `url_lexical_model.joblib` stores a dictionary `{'model': HistGradientBoostingClassifier, 'features': [...], 'task': ...}` rather than a bare estimator, which previously caused `model.predict_proba(X)` to raise `AttributeError` and silently return `available: False`. Updated `_get_model()` to unwrap `loaded["model"]`.
+- **Dependencies:** Installed `joblib==1.5.3` and `scikit-learn==1.5.0` into `sidecar/.venv` and added them to `sidecar/requirements.txt`.
+- **Smoke test (`python -c "from url_scorer import score_url; ..."`):**
+  - `https://onlinesbi.sbi` -> `{'available': True, 'ml_prob': 0.9988, 'ml_risk_score': 100, 'model_name': 'url_lexical_hist_gbdt'}` *(see Section 3 for false-positive note)*
+  - `http://sbi-kyc-update-verify.xyz/login?otp=1` -> `{'available': True, 'ml_prob': 0.9174, 'ml_risk_score': 92, 'model_name': 'url_lexical_hist_gbdt'}`
+
+### Ollama (`qwen3:8b-8k`)
+- `ollama list` confirms `qwen3:8b-8k` (5.2 GB, ID `a68fd3999784`) is available locally.
+- During `/analyze-url` testing, `ollama ps` confirmed `qwen3:8b-8k` loaded at `100% GPU` with `8192` context (`5.6 GB`).
+
+### Python Sidecar (`sidecar/`)
+- **Syntax / compile check:** `python -m py_compile` passed for all 5 files (`board_agent.py`, `capture.py`, `main.py`, `notice_gen.py`, `url_scorer.py`).
+- **Board agent check:** `board_agent.py` imports cleanly in `sidecar/.venv` with `OLLAMA_MODEL = 'qwen3:8b-8k'`, `"think": False`, and `"num_ctx": 8192`.
+- **Live HTTP server checks (`http://127.0.0.1:8765`):**
+  - `GET /health` -> `200 OK`: `{"status": "ok", "contract_version": "1.0.0", "playwright": true, "template_loaded": true}`
+  - `POST /analyze-url` (`{"url": "https://example.com", "use_llm": true}`):
+    - **HTTP Status:** `200` | **Latency:** `12,729 ms`
+    - **Result:** `risk_score=0`, `risk_level="Low"`, `source="LLM"`, `capture.http_status=200`, `ollama.state="up"`, `ml_assessment.ml_risk_score=100`
+  - `POST /analyze-url` (`{"url": "http://sbi-kyc-update-verify.xyz/login?otp=1", "use_llm": true}`):
+    - **HTTP Status:** `200` | **Latency:** `4,529 ms`
+    - **Result:** `risk_score=65`, `risk_level="High"`, `source="LLM"`, `capture.http_status=None` (non-existent domain handled gracefully), `ollama.state="up"`, `ml_assessment.ml_risk_score=92`
+
+### Frontend (`src/`)
+- `npm install` -> `added 1 package, audited 92 packages, 0 vulnerabilities`.
+- `npx tsc --noEmit` -> **PASS** (0 TypeScript errors).
+- `npm run build` (`tsc && vite build`) -> **PASS** (`2795 modules transformed`, `dist/assets/index-zQYp3ayE.js` 1,394.54 kB).
+
+### Tauri / Rust Backend (`src-tauri/`)
+- `cargo check` -> **PASS** (0 errors, 18 dead-code warnings).
+- `cargo test` -> **PASS** (`7 passed; 0 failed; 0 ignored` across `risk::engine`, `intel::correlation`, `ingest::indicators`).
+
+---
+
+## 3. What Is Broken / Failing / Needs Attention
+
+1. **ML Lexical Model False Positives on Benign Indian Bank / Reserved Domains:**
+   - `url_lexical_model.joblib` scored both `https://onlinesbi.sbi` (`ml_risk_score: 100`) and `https://example.com` (`ml_risk_score: 100`) as high risk. Likely driven by `indian_brand_hits` / TLD distribution in the training dataset. While the deterministic `risk_score` on `https://example.com` remained `0 Low`, the ML score should be recalibrated or weighted cautiously.
+2. **SQLite `local_blacklist` Typo in `src-tauri/src/db/schema.rs` (Line 60):**
+   - `added_at TEXT NOT NULL DEFAULT (datetime('own'))` — `'own'` is a typo for `'now'`, which will fail at runtime when inserting into `local_blacklist` without an explicit `added_at`.
+3. **Rust `generate_notice` Is a Stub (`src-tauri/src/commands/generate_notice.rs`):**
+   - `write_docx` and `write_pdf` return `Err(KavalanError::Internal("DOCX/PDF generation delegated to sidecar POST /notice"))` instead of making an HTTP call to `http://127.0.0.1:8765/notice`.
+4. **No Python Unit/Contract Test Suite Executed:**
+   - `pytest` is not installed in `sidecar/.venv`, and there are currently no `*test*.py` files in `sidecar/`, `tests/`, or `scripts/`.
+5. **18 Rust `dead_code` Warnings:**
+   - Modules `db::snapshots`, `db::blacklist`, `db::audit`, `intel::blacklist_check`, `intel::correlation`, `ollama::client::is_available`, and `risk::engine::compute_red_flag_percentage` are compiled but not yet wired into the live command flow.
+
+---
+
+## 4. What Is Missing (vs. `AGENTS.md` & `docs/CONTRACTS.md`)
+
+1. **HITL & Security Gates in Rust (`AGENTS.md` §6):**
+   - **H2 (Evidence viewed + SHA-256 echo):** `verify_case` does not yet require `screenshot_viewed = true`, `capture_id`, or re-hashing the screenshot on disk to reject `EVIDENCE_TAMPERED`.
+   - **H5 (Authorised issuer gate):** `generate_notice` checks `VerificationStatus::Confirmed` (H1), but does not yet enforce `officers.is_issuing_authority = 1` (DIG or above) or return `ISSUING_AUTHORITY_RANK_INSUFFICIENT`.
+   - **H9 (Append-only / triggers):** SQLite triggers (`notices_require_confirmed`, `audit_log` append-only) are not yet in `schema.rs`.
+2. **Sidecar Supervision & Contract Version Handshake (`AGENTS.md` §4.4):**
+   - Rust backend does not yet spawn/supervise the Python sidecar process, pass `X-Kavalan-Token`, or reject a mismatched `contract_version` major version from `GET /health`.
+3. **Sidecar `/analyze-url` vs. `docs/CONTRACTS.md`:**
+   - `docs/CONTRACTS.md` §4 defines `POST /capture` and `POST /notice`. `POST /analyze-url` is an extended endpoint returning `board-1.0` + `analysis`; `docs/CONTRACTS.md` should be updated to document `/analyze-url` and `/health` formally.
+4. **Cross-Boundary Contract & Integration Tests (`tests/`):**
+   - `tests/contract/`, `tests/integration/`, and `tests/e2e/` do not exist yet (only `tests/mock_scam_pages/` exists).
+5. **Scheduled Monitoring & Clustering Wiring:**
+   - `domain_snapshots` and `correlation::build_related_domains` exist as building blocks in Rust but are not yet wired into an automated periodic monitoring loop or IPC command.
+
+---
+
+## 5. Next Priority Actions (Ordered)
+
+1. **Fix `schema.rs` typo:** Change `datetime('own')` to `datetime('now')` in `src-tauri/src/db/schema.rs` line 60.
+2. **Wire Rust `generate_notice` → Sidecar `POST /notice`:** Replace the stub error in `src-tauri/src/commands/generate_notice.rs` with an HTTP POST to `http://127.0.0.1:8765/notice` and pass the required `NoticeRequest` fields.
+3. **Enforce H2 & H5 in Rust:** Add `capture_id`, `screenshot_viewed`, and `screenshot_sha256` verification to `verify_case`, and enforce `officer_rank` / `is_issuing_authority` in `generate_notice`.
+4. **Recalibrate `url_lexical_model.joblib`:** Add known benign Indian banking/gov domains and `.sbi`/`.gov.in` examples to training negatives so `https://onlinesbi.sbi` and `https://example.com` do not score `100`.
+5. **Add `pytest` suite & contract tests:** Install `pytest` in `sidecar/.venv` and add tests for `url_scorer`, `/health`, `/analyze-url`, `/notice`, and `tests/mock_scam_pages/`.
+6. **Commit & push verified changes** (after reviewing this audit and `git diff`).
