@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Downloaded third-party datasets and live threat-intelligence indicators
+/data/raw/
+/data/blacklists/threat_intel_seed.csv
+/data/blacklists/threat_intel_seed.metadata.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
