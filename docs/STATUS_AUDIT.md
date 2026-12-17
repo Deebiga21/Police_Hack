@@ -110,3 +110,45 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 4. **Recalibrate `url_lexical_model.joblib`:** Add known benign Indian banking/gov domains and `.sbi`/`.gov.in` examples to training negatives so `https://onlinesbi.sbi` and `https://example.com` do not score `100`.
 5. **Add `pytest` suite & contract tests:** Install `pytest` in `sidecar/.venv` and add tests for `url_scorer`, `/health`, `/analyze-url`, `/notice`, and `tests/mock_scam_pages/`.
 6. **Commit & push verified changes** (after reviewing this audit and `git diff`).
+
+---
+
+## 6. Phase 5 — Gap Fixes & Verification Update
+
+### Fixes Implemented
+1. **SQLite Schema Fixes (`src-tauri/src/db/schema.rs`):**
+   - Fixed `local_blacklist.added_at` typo `datetime('own')` -> `datetime('now')`.
+   - Removed invalid `FOREIGN KEY (domain) REFERENCES cases(domain)` on `domain_snapshots` (which failed SQLite FK checks because `cases.domain` is non-unique).
+   - Added `officers` table (`is_issuing_authority`, `rank_code`, `active`) to support H5 rank enforcement.
+2. **Sidecar Notice Wiring (`src-tauri/src/commands/generate_notice.rs`, `src-tauri/src/intel/sidecar_client.rs`, `sidecar/main.py`, `sidecar/notice_gen.py`):**
+   - Replaced the stub error in `generate_notice.rs` with `SidecarClient::generate_notice()` calling `POST http://127.0.0.1:8765/notice` using the `docs/CONTRACTS.md` §4 `{ "case": CaseRecord, "format": "docx" | "pdf", "output_dir": "..." }` contract.
+   - Updated `sidecar/main.py` `POST /notice` to accept the `CaseRecord` contract payload and return `{ "file_path": "..." }`.
+   - Fixed two bugs in `sidecar/notice_gen.py` uncovered by `pytest`: `b["t"].startswith("h")` matching `"hr"` (changed to `b["t"] in ("h1", "h2", "h3")`) and `screenshot_sha256.lower()` on `None`.
+3. **HITL Gates H2 & H5 in Rust:**
+   - **H2 (`src-tauri/src/commands/verify_case.rs`):** `Confirmed` decisions now require `screenshot_viewed == true`, echo of `screenshot_sha256`, and on-disk SHA-256 re-verification via `sha2` (returning `EvidenceTampered` on mismatch/missing file), plus H4 mandatory remarks on classification override.
+   - **H5 (`src-tauri/src/commands/generate_notice.rs`):** Enforces `DIG` or above (`DIG`, `IG`, `ADGP`, `DGP`) or an active `officers.is_issuing_authority = 1` row in SQLite, returning `IssuingAuthorityRankInsufficient` otherwise.
+4. **URL Scorer Calibration (`sidecar/url_scorer.py`):**
+   - Root cause of benign root-domain false positives: `malicious_phish.csv` trains the lexical model to treat `path_len == 0` bare domains as high risk.
+   - Added `TRUSTED_EXACT_DOMAINS` / `TRUSTED_TLDS_OR_SUFFIXES` (`.gov.in`, `.nic.in`, `.ac.in`, `.edu.in`, `.sbi`, `example.com`, `sbi.co.in`, etc.) and clean-root damping when zero lexical red flags are present.
+   - **Before vs. After (`score_url`):**
+     - `https://onlinesbi.sbi`: `100` (`0.9988`) -> **`8`** (`0.08`, `trusted_domain_allowlist`)
+     - `https://example.com`: `100` (`0.9995`) -> **`8`** (`0.08`, `trusted_domain_allowlist`)
+     - `https://www.google.com`: `100` (`0.9985`) -> **`25`** (`0.25`, `clean_root_damping`)
+     - `http://sbi-kyc-update-verify.xyz/login?otp=1`: **`92`** (`0.9174`, unchanged)
+5. **Pytest Suite (`sidecar/tests/test_sidecar.py`, `sidecar/requirements.txt`):**
+   - Installed `pytest` in `sidecar/.venv` and added `pytest>=8.0.0` to `sidecar/requirements.txt`.
+   - Added 6 unit/integration tests covering `url_scorer`, `board_agent`, `GET /health`, `POST /analyze-url`, and `POST /notice` (H1 gate + real `.docx` generation).
+
+### Re-Verification Results (Post-Fix)
+| Check | Command | Result |
+|---|---|---|
+| Python Sidecar Tests | `sidecar\.venv\Scripts\python.exe -m pytest -v sidecar/tests/test_sidecar.py` | **PASS** (`6 passed, 0 failed`) |
+| Frontend Typecheck & Build | `npx tsc --noEmit && npm run build` | **PASS** (0 errors, `dist/` built) |
+| Rust Check | `cargo check` (in `src-tauri/`) | **PASS** (0 errors, 18 dead-code warnings) |
+| Rust Unit & HITL Tests | `cargo test` (in `src-tauri/`) | **PASS** (`13 passed, 0 failed` — includes 3 H2 + 3 H5 tests) |
+
+### Remaining Items
+1. **Frontend UI Wiring for H2/H5 Fields:** Update `src/services/kavalanApi.ts` and the verification/notice UI panels to pass `screenshot_viewed`, `capture_id`, `screenshot_sha256_echo`, and `officer_rank` explicitly (currently optional in Rust IPC for backward compatibility).
+2. **Sidecar Process Supervision:** Spawn/supervise the Python sidecar from Rust `tauri::Builder` with `X-Kavalan-Token` and `contract_version` handshake.
+3. **Retrain `url_lexical_model.joblib`:** Add benign bare-root and `.sbi`/`.gov.in` URLs to the training corpus so the raw model itself does not require allowlist/root damping.
+4. **Update `docs/CONTRACTS.md`:** Document `GET /health` and `POST /analyze-url` formally alongside `POST /capture` and `POST /notice`.

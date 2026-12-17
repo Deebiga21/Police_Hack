@@ -1,4 +1,4 @@
-use crate::contracts::case_record::{Capture, PaymentIntel};
+use crate::contracts::case_record::{Capture, CaseRecord, PaymentIntel};
 use crate::error::{KavalanError, Result};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,18 @@ struct CaptureResponse {
     pub capture: Capture,
     pub payment_intel: PaymentIntel,
     pub visible_text_excerpt: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct NoticeContractRequest<'a> {
+    pub case: &'a CaseRecord,
+    pub format: &'a str,
+    pub output_dir: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+struct NoticeContractResponse {
+    pub file_path: String,
 }
 
 pub struct SidecarClient {
@@ -41,6 +53,33 @@ impl SidecarClient {
 
     pub fn is_available(&self) -> bool {
         self.http.get(format!("{SIDECAR_URL}/health")).send().is_ok()
+    }
+
+    pub fn generate_notice(&self, case_rec: &CaseRecord, format: &str, output_dir: &str) -> Result<String> {
+        let req = NoticeContractRequest {
+            case: case_rec,
+            format,
+            output_dir,
+        };
+        let resp = self
+            .http
+            .post(format!("{SIDECAR_URL}/notice"))
+            .json(&req)
+            .send()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar unreachable for /notice: {e}")))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar /notice failed ({status}): {body}"
+            )));
+        }
+
+        let parsed: NoticeContractResponse = resp
+            .json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar /notice parse error: {e}")))?;
+        Ok(parsed.file_path)
     }
 }
 

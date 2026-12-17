@@ -1,13 +1,63 @@
-use crate::contracts::case_record::{CaseRecord, VerificationStatus};
-use crate::db::connection::open_db;
+use crate::contracts::case_record::{ActionRecommended, VerificationStatus};
 use crate::db::cases::{get_case, update_case};
+use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
+use crate::intel::sidecar_client::SidecarClient;
+use rusqlite::Connection;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 
+const QUALIFYING_RANKS: &[&str] = &[
+    "DIG",
+    "DEPUTY INSPECTOR GENERAL OF POLICE",
+    "IG",
+    "INSPECTOR GENERAL OF POLICE",
+    "ADGP",
+    "ADDITIONAL DIRECTOR GENERAL OF POLICE",
+    "DGP",
+    "DIRECTOR GENERAL OF POLICE",
+];
+
+fn is_qualifying_rank(rank: &str) -> bool {
+    let upper = rank.trim().to_ascii_uppercase();
+    QUALIFYING_RANKS.iter().any(|r| *r == upper)
+}
+
+pub fn check_issuing_authority(conn: &Connection, officer_rank: Option<&str>) -> Result<()> {
+    if let Some(rank) = officer_rank {
+        if !is_qualifying_rank(rank) {
+            return Err(KavalanError::IssuingAuthorityRankInsufficient(format!(
+                "H5: rank '{rank}' is below Deputy Inspector General (DIG)"
+            )));
+        }
+        return Ok(());
+    }
+
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM officers WHERE is_issuing_authority = 1 AND active = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if count < 1 {
+        return Err(KavalanError::IssuingAuthorityRankInsufficient(
+            "H5: no active officer with is_issuing_authority = 1 (DIG or above) configured".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub fn generate_notice(case_id: String, format: String) -> Result<String> {
+pub fn generate_notice(
+    case_id: String,
+    format: String,
+    officer_rank: Option<String>,
+) -> Result<String> {
+    if format != "docx" && format != "pdf" {
+        return Err(KavalanError::InvalidInput(format!(
+            "unsupported format: {format}"
+        )));
+    }
+
     let conn = open_db()?;
     let mut case_rec = match get_case(&conn, &case_id)? {
         Some(c) => c,
@@ -21,30 +71,21 @@ pub fn generate_notice(case_id: String, format: String) -> Result<String> {
         ));
     }
 
+    // H5: Authorised issuer gate (DIG or above / officers.is_issuing_authority = 1)
+    check_issuing_authority(&conn, officer_rank.as_deref())?;
+
     let notices_dir = app_notices_dir()?;
-    let filename = format!("notice_{case_id}.{format}");
-    let file_path = notices_dir.join(&filename);
+    let sidecar = SidecarClient::new();
+    let file_path = sidecar.generate_notice(
+        &case_rec,
+        &format,
+        &notices_dir.to_string_lossy(),
+    )?;
 
-    let content = build_notice_content(&case_rec);
-
-    match format.as_str() {
-        "docx" => {
-            let mut file = fs::File::create(&file_path)
-                .map_err(|e| KavalanError::Io(e))?;
-            write_docx(&mut file, &content)?;
-        }
-        "pdf" => {
-            let mut file = fs::File::create(&file_path)
-                .map_err(|e| KavalanError::Io(e))?;
-            write_pdf(&mut file, &content)?;
-        }
-        _ => return Err(KavalanError::InvalidInput(format!("unsupported format: {format}"))),
-    }
-
-    case_rec.verification.action_recommended = crate::contracts::case_record::ActionRecommended::Notice;
+    case_rec.verification.action_recommended = ActionRecommended::Notice;
     update_case(&conn, &case_rec)?;
 
-    Ok(file_path.to_string_lossy().to_string())
+    Ok(file_path)
 }
 
 fn app_notices_dir() -> Result<PathBuf> {
@@ -53,49 +94,48 @@ fn app_notices_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn build_notice_content(case_rec: &CaseRecord) -> String {
-    format!(
-        "SECTION 79(3)(b) NOTICE\n\
-         Case ID: {}\n\
-         Complaint ID: {}\n\
-         Domain: {}\n\
-         Raw URL: {}\n\
-         Fraud Type: {}\n\
-         Risk Level: {:?}\n\
-         Payment Risk Score: {:.1}%\n\
-         Red Flag Percentage: {:.1}%\n\
-         Verified Category: {}\n\
-         Reviewer Remarks: {}\n\
-         Generated: {}\n\
-         \n\
-         This notice is drafted by Kavalan and must be sent through official channels.\n\
-         Machine output is advisory — officer's verified category is authoritative.\n",
-        case_rec.id,
-        case_rec.complaint_id,
-        case_rec.domain,
-        case_rec.raw_url,
-        case_rec.website_risk.fraud_type,
-        case_rec.website_risk.risk_level,
-        case_rec.payment_intel.payment_risk_score,
-        case_rec.website_risk.red_flag_percentage,
-        case_rec.verification.verified_category.clone().unwrap_or_default(),
-        case_rec.verification.reviewer_remarks,
-        chrono::Utc::now().to_rfc3339()
-    )
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema;
 
-fn write_docx<W: Write>(_writer: &mut W, _content: &str) -> Result<()> {
-    // DOCX generation requires a proper DOCX library.
-    // For v1, write a .docx-compatible XML placeholder.
-    // The sidecar handles full DOCX/PDF rendering.
-    Err(KavalanError::Internal(
-        "DOCX generation delegated to sidecar POST /notice".into(),
-    ))
-}
+    #[test]
+    fn h5_rejects_below_dig_rank() {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::init(&conn).unwrap();
+        let err = check_issuing_authority(&conn, Some("Inspector")).unwrap_err();
+        assert!(matches!(
+            err,
+            KavalanError::IssuingAuthorityRankInsufficient(_)
+        ));
+    }
 
-fn write_pdf<W: Write>(_writer: &mut W, _content: &str) -> Result<()> {
-    // PDF generation delegated to sidecar POST /notice
-    Err(KavalanError::Internal(
-        "PDF generation delegated to sidecar POST /notice".into(),
-    ))
+    #[test]
+    fn h5_rejects_when_no_issuing_authority_officer_in_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::init(&conn).unwrap();
+        let err = check_issuing_authority(&conn, None).unwrap_err();
+        assert!(matches!(
+            err,
+            KavalanError::IssuingAuthorityRankInsufficient(_)
+        ));
+    }
+
+    #[test]
+    fn h5_allows_dig_rank_and_db_issuing_authority() {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::init(&conn).unwrap();
+        assert!(check_issuing_authority(&conn, Some("DIG")).is_ok());
+        assert!(
+            check_issuing_authority(&conn, Some("Deputy Inspector General of Police")).is_ok()
+        );
+
+        conn.execute(
+            "INSERT INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
+             VALUES ('off-1', 'Test DIG', 'DIG', 'DIG Cyber Crime', 1, 1)",
+            [],
+        )
+        .unwrap();
+        assert!(check_issuing_authority(&conn, None).is_ok());
+    }
 }

@@ -317,7 +317,7 @@ def render_notice(*, template_path: Path, template_version: str | None, formats:
                           {"expected": template_version, "found": tmeta["template_version"]}, 400)
     blocks = parse_blocks(text)
     if not include_annexures:
-        cut = next((i for i, b in enumerate(blocks) if b["t"].startswith("h") and "ANNEXURE" in b["lines"][0].upper()), None)
+        cut = next((i for i, b in enumerate(blocks) if b["t"] in ("h1", "h2", "h3") and "ANNEXURE" in b["lines"][0].upper()), None)
         if cut is not None:
             blocks = blocks[:cut] + blocks[-2:]  # keep the closing rule + draft footer
     elif extra_blocks:
@@ -339,7 +339,7 @@ def render_notice(*, template_path: Path, template_version: str | None, formats:
             for t_, *_ in runs(ln, values):
                 pdf_safe(t_)
     meta = {"reference_no": values.get("notice.reference_no", "NOTICE"), "issuing_name": values.get("officer.issuing.name", "Issuing officer"),
-            "sha256_evidence": screenshot_sha256.lower()}
+            "sha256_evidence": (screenshot_sha256 or "").lower()}
     output_dir.mkdir(parents=True, exist_ok=True)
     res: dict = {"docx": None, "pdf": None}
     if "docx" in formats:

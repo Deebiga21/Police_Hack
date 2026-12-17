@@ -35,8 +35,7 @@ pub fn init(conn: &Connection) -> Result<()> {
             ssl_valid_to TEXT,
             domain_age_days INTEGER,
             registrar TEXT,
-            captured_at TEXT NOT NULL DEFAULT (datetime('now')),
-            FOREIGN KEY (domain) REFERENCES cases(domain)
+            captured_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE IF NOT EXISTS scoring_weights (
@@ -57,8 +56,18 @@ pub fn init(conn: &Connection) -> Result<()> {
             domain TEXT NOT NULL UNIQUE,
             source TEXT NOT NULL,
             reason TEXT NOT NULL,
-            added_at TEXT NOT NULL DEFAULT (datetime('own')),
+            added_at TEXT NOT NULL DEFAULT (datetime('now')),
             active INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE TABLE IF NOT EXISTS officers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            rank_code TEXT NOT NULL,
+            designation TEXT NOT NULL,
+            is_issuing_authority INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE IF NOT EXISTS audit_log (

@@ -1,0 +1,140 @@
+"""Unit and integration tests for Kavalan Python sidecar."""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+SIDECAR_DIR = Path(__file__).resolve().parent.parent
+if str(SIDECAR_DIR) not in sys.path:
+    sys.path.insert(0, str(SIDECAR_DIR))
+
+import board_agent  # noqa: E402
+import main  # noqa: E402
+from url_scorer import score_url  # noqa: E402
+
+client = TestClient(main.app, base_url="http://127.0.0.1:8765")
+
+
+def test_url_scorer_benign_vs_phishing():
+    legit_sbi = score_url("https://onlinesbi.sbi")
+    legit_example = score_url("https://example.com")
+    legit_google = score_url("https://www.google.com")
+    phish = score_url("http://sbi-kyc-update-verify.xyz/login?otp=1")
+
+    assert legit_sbi["available"] is True
+    assert phish["available"] is True
+    assert legit_sbi["ml_risk_score"] <= 20
+    assert legit_example["ml_risk_score"] <= 20
+    assert legit_google["ml_risk_score"] <= 30
+    assert phish["ml_risk_score"] >= 80
+    assert legit_sbi["ml_risk_score"] < phish["ml_risk_score"]
+
+
+def test_url_scorer_empty_input():
+    res = score_url("")
+    assert res["available"] is False
+    assert res["ml_risk_score"] is None
+
+
+def test_board_agent_config_and_rule_fallback():
+    assert board_agent.OLLAMA_MODEL == "qwen3:8b-8k"
+    sample_analysis = {
+        "initial_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "input": {
+            "normalized_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+            "defanged": "hxxp://sbi-kyc-update-verify[.]xyz/login?otp=1",
+        },
+        "capture": {
+            "status": "FAILED",
+            "http_status": None,
+            "text_excerpt": "Verify SBI KYC immediately via OTP",
+        },
+        "dns": {"a": []},
+        "whois": {},
+        "tls": {},
+        "payment_intel": {"upi_ids": []},
+    }
+    board = asyncio.run(board_agent.build_board(sample_analysis, use_llm=False))
+    assert board["assessment_status"] == "SYSTEM_ASSESSMENT_NOT_VERIFIED"
+    assert board["source"] == "RULE"
+    assert board["ml_assessment"]["available"] is True
+    assert board["ml_risk_score"] >= 80
+
+
+def test_health_endpoint():
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["contract_version"] == main.CONTRACT_VERSION
+    assert data["template_loaded"] is True
+
+
+def test_analyze_url_endpoint_with_mocked_capture():
+    fake_analysis = {
+        "initial_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "input": {
+            "normalized_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+            "defanged": "hxxp://sbi-kyc-update-verify[.]xyz/login?otp=1",
+        },
+        "capture": {
+            "status": "Success",
+            "http_status": 200,
+            "text_excerpt": "Update SBI KYC and enter OTP",
+        },
+        "dns": {"a": ["203.0.113.10"]},
+        "whois": {"domain_age_days": 3, "registrar": "TestReg"},
+        "tls": {},
+        "payment_intel": {"upi_ids": ["scam@upi"]},
+    }
+    with patch.object(main.cap, "analyze", new=AsyncMock(return_value=fake_analysis)):
+        resp = client.post(
+            "/analyze-url",
+            json={"url": "http://sbi-kyc-update-verify.xyz/login?otp=1", "use_llm": False},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["schema_version"] == "board-1.0"
+    assert data["ml_assessment"]["available"] is True
+    assert data["ml_risk_score"] >= 80
+    assert "analysis" in data
+
+
+def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path):
+    unconfirmed_case = {
+        "id": "case-test-1",
+        "complaint_id": "TN-NCRP-2026-00001",
+        "raw_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "final_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "domain": "sbi-kyc-update-verify.xyz",
+        "capture": {"http_status": 200, "page_title": "SBI KYC"},
+        "domain_intel": {"resolved_ips": ["203.0.113.10"]},
+        "website_risk": {"fraud_type": "Phishing"},
+        "verification": {"status": "Pending", "reviewer_remarks": "Not yet"},
+    }
+    r1 = client.post(
+        "/notice",
+        json={"case": unconfirmed_case, "format": "docx", "output_dir": str(tmp_path)},
+    )
+    assert r1.status_code == 400
+
+    confirmed_case = {
+        **unconfirmed_case,
+        "verification": {
+            "status": "Confirmed",
+            "verified_category": "Phishing",
+            "reviewer_remarks": "Confirmed phishing impersonation.",
+        },
+    }
+    r2 = client.post(
+        "/notice",
+        json={"case": confirmed_case, "format": "docx", "output_dir": str(tmp_path)},
+    )
+    assert r2.status_code == 200
+    out = r2.json()
+    assert out["file_path"]
+    assert Path(out["file_path"]).is_file()

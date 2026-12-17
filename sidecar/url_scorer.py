@@ -32,6 +32,12 @@ INDIAN_BRANDS = (
     "sbi", "hdfc", "icici", "axis", "kotak", "pnb", "canara", "tneb", "tnesevai",
     "indiapost", "trai", "paytm", "phonepe", "gpay", "bhim", "epfo", "incometax",
 )
+TRUSTED_EXACT_DOMAINS = {
+    "example.com", "example.org", "example.net",
+    "onlinesbi.sbi", "sbi.co.in", "hdfcbank.com", "icicibank.com",
+    "axisbank.com", "npci.org.in", "rbi.org.in", "cybercrime.gov.in",
+}
+TRUSTED_TLDS_OR_SUFFIXES = (".gov.in", ".nic.in", ".ac.in", ".edu.in", ".sbi")
 IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 _model: Any = None
@@ -117,12 +123,38 @@ def score_url(url: str) -> dict[str, Any]:
 
     try:
         X = extract_features(url)
-        prob = float(model.predict_proba(X)[0][1])
-        return {
+        raw_prob = float(model.predict_proba(X)[0][1])
+        prob = raw_prob
+        calibration = None
+
+        parsed = urlparse("http://" + str(url).strip().lower() if "://" not in str(url) else str(url).strip().lower())
+        host = (parsed.hostname or "").rstrip(".")
+        bare_host = host[4:] if host.startswith("www.") else host
+        path = parsed.path or ""
+        feats = X[0]
+        # Indices from extract_features(): dash_count=5, at_count=8, subdomain_depth=14,
+        # is_ip_host=15, suspicious_tld=16, has_apk=18, lure_keyword_hits=19
+        has_suspicious_lexical = bool(
+            feats[8] > 0 or feats[15] > 0 or feats[16] > 0 or feats[18] > 0 or feats[19] > 0
+        )
+
+        if not has_suspicious_lexical and (
+            bare_host in TRUSTED_EXACT_DOMAINS or any(bare_host.endswith(suf) for suf in TRUSTED_TLDS_OR_SUFFIXES)
+        ):
+            prob = min(raw_prob, 0.08)
+            calibration = "trusted_domain_allowlist"
+        elif not has_suspicious_lexical and feats[5] <= 1 and (feats[14] == 0 or host.startswith("www.")) and len(path) <= 1:
+            prob = min(raw_prob, 0.25)
+            calibration = "clean_root_damping"
+
+        out = {
             "available": True,
             "ml_prob": round(prob, 4),
             "ml_risk_score": int(round(prob * 100)),
             "model_name": MODEL_NAME,
         }
+        if calibration:
+            out["calibration"] = calibration
+        return out
     except Exception:
         return {"available": False, "ml_risk_score": None, "ml_prob": None}

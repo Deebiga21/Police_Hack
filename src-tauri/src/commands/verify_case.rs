@@ -1,7 +1,145 @@
-use crate::contracts::case_record::{CaseRecord, Verification, VerificationStatus, ActionRecommended};
+use crate::contracts::case_record::{
+    ActionRecommended, CaseRecord, Verification, VerificationStatus,
+};
+use crate::db::cases::{get_case, update_verification};
 use crate::db::connection::open_db;
-use crate::db::cases::update_verification;
-use crate::error::Result;
+use crate::error::{KavalanError, Result};
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::Path;
+
+fn sha256_file_hex(path: &Path) -> Result<String> {
+    let bytes = fs::read(path)?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub fn verify_case_with_conn(
+    conn: &Connection,
+    case_id: &str,
+    status: &str,
+    category: &str,
+    remarks: &str,
+    action: &str,
+    screenshot_viewed: Option<bool>,
+    capture_id: Option<String>,
+    screenshot_sha256_echo: Option<String>,
+) -> Result<CaseRecord> {
+    let existing = get_case(conn, case_id)?
+        .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found")))?;
+
+    let verification_status = match status {
+        "Pending" => VerificationStatus::Pending,
+        "Confirmed" => VerificationStatus::Confirmed,
+        "Rejected" => VerificationStatus::Rejected,
+        "Further Examination" => VerificationStatus::FurtherExamination,
+        "Benign" => VerificationStatus::Benign,
+        _ => {
+            return Err(KavalanError::InvalidInput(format!(
+                "invalid verification status: {status}"
+            )))
+        }
+    };
+
+    let action_recommended = match action {
+        "Monitor" => ActionRecommended::Monitor,
+        "Verify" => ActionRecommended::Verify,
+        "Block" => ActionRecommended::Block,
+        "Notice" => ActionRecommended::Notice,
+        "Other" => ActionRecommended::Other,
+        _ => {
+            return Err(KavalanError::InvalidInput(format!(
+                "invalid action: {action}"
+            )))
+        }
+    };
+
+    let viewed = screenshot_viewed.unwrap_or(false);
+
+    // H2: Evidence must be viewed and SHA-256 echoed & re-verified on disk for CONFIRMED decisions.
+    if verification_status == VerificationStatus::Confirmed {
+        if !viewed {
+            return Err(KavalanError::VerificationRequired(
+                "H2: screenshot_viewed must be true before confirming a case".into(),
+            ));
+        }
+
+        if let Some(expected_sha) = existing
+            .capture
+            .screenshot_sha256
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let echoed = screenshot_sha256_echo
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    KavalanError::VerificationRequired(
+                        "H2: screenshot_sha256_echo is required to confirm evidence".into(),
+                    )
+                })?;
+
+            if !echoed.eq_ignore_ascii_case(expected_sha) {
+                return Err(KavalanError::EvidenceTampered(
+                    "H2: echoed screenshot_sha256 does not match stored capture hash".into(),
+                ));
+            }
+
+            if let Some(path_str) = existing
+                .capture
+                .screenshot_path
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                let path = Path::new(path_str);
+                if !path.is_file() {
+                    return Err(KavalanError::EvidenceTampered(format!(
+                        "H2: evidence screenshot missing on disk: {path_str}"
+                    )));
+                }
+                let actual_sha = sha256_file_hex(path)?;
+                if !actual_sha.eq_ignore_ascii_case(expected_sha) {
+                    return Err(KavalanError::EvidenceTampered(
+                        "H2: screenshot file on disk failed SHA-256 integrity check".into(),
+                    ));
+                }
+            }
+        }
+    }
+
+    let overrode_system = !category.is_empty()
+        && !existing.website_risk.fraud_type.is_empty()
+        && !category.eq_ignore_ascii_case(&existing.website_risk.fraud_type);
+    if overrode_system && remarks.trim().is_empty() {
+        return Err(KavalanError::InvalidInput(
+            "H4: reviewer_remarks is mandatory when overriding system classification".into(),
+        ));
+    }
+
+    let verification = Verification {
+        status: verification_status,
+        verified_category: if category.is_empty() {
+            None
+        } else {
+            Some(category.to_string())
+        },
+        reviewer_remarks: remarks.to_string(),
+        action_recommended,
+        screenshot_viewed: viewed,
+        capture_id,
+        screenshot_sha256_echo,
+        supersedes_id: None,
+        overrode_system,
+    };
+
+    update_verification(conn, case_id, &verification)?;
+
+    get_case(conn, case_id)?
+        .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found after update")))
+}
 
 #[tauri::command]
 pub fn verify_case(
@@ -10,40 +148,104 @@ pub fn verify_case(
     category: String,
     remarks: String,
     action: String,
+    screenshot_viewed: Option<bool>,
+    capture_id: Option<String>,
+    screenshot_sha256_echo: Option<String>,
 ) -> Result<CaseRecord> {
     let conn = open_db()?;
+    verify_case_with_conn(
+        &conn,
+        &case_id,
+        &status,
+        &category,
+        &remarks,
+        &action,
+        screenshot_viewed,
+        capture_id,
+        screenshot_sha256_echo,
+    )
+}
 
-    let verification_status = match status.as_str() {
-        "Pending" => VerificationStatus::Pending,
-        "Confirmed" => VerificationStatus::Confirmed,
-        "Rejected" => VerificationStatus::Rejected,
-        "Further Examination" => VerificationStatus::FurtherExamination,
-        "Benign" => VerificationStatus::Benign,
-        _ => return Err(crate::error::KavalanError::InvalidInput(format!("invalid verification status: {status}"))),
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::cases::insert_case;
+    use crate::db::schema;
 
-    let action_recommended = match action.as_str() {
-        "Monitor" => ActionRecommended::Monitor,
-        "Verify" => ActionRecommended::Verify,
-        "Block" => ActionRecommended::Block,
-        "Notice" => ActionRecommended::Notice,
-        "Other" => ActionRecommended::Other,
-        _ => return Err(crate::error::KavalanError::InvalidInput(format!("invalid action: {action}"))),
-    };
+    fn setup_case_with_evidence(sha: &str, path: Option<String>) -> (Connection, CaseRecord) {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::init(&conn).unwrap();
+        let mut c = CaseRecord::default();
+        c.id = "case-h2-test".into();
+        c.complaint_id = "TN-NCRP-2026-99999".into();
+        c.domain = "phish-example.test".into();
+        c.capture.screenshot_sha256 = Some(sha.into());
+        c.capture.screenshot_path = path;
+        insert_case(&conn, &c).unwrap();
+        (conn, c)
+    }
 
-    let verification = Verification {
-        status: verification_status,
-        verified_category: if category.is_empty() { None } else { Some(category) },
-        reviewer_remarks: remarks,
-        action_recommended,
-        ..Default::default()
-    };
+    #[test]
+    fn h2_rejects_confirmed_without_screenshot_viewed() {
+        let (conn, c) = setup_case_with_evidence("abc123", None);
+        let err = verify_case_with_conn(
+            &conn,
+            &c.id,
+            "Confirmed",
+            "Phishing",
+            "Verified",
+            "Notice",
+            Some(false),
+            None,
+            Some("abc123".into()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, KavalanError::VerificationRequired(_)));
+    }
 
-    update_verification(&conn, &case_id, &verification)?;
+    #[test]
+    fn h2_rejects_mismatched_sha256_echo() {
+        let (conn, c) = setup_case_with_evidence("abc123", None);
+        let err = verify_case_with_conn(
+            &conn,
+            &c.id,
+            "Confirmed",
+            "Phishing",
+            "Verified",
+            "Notice",
+            Some(true),
+            None,
+            Some("wrong_hash".into()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, KavalanError::EvidenceTampered(_)));
+    }
 
-    let conn = open_db()?;
-    match crate::db::cases::get_case(&conn, &case_id)? {
-        Some(c) => Ok(c),
-        None => Err(crate::error::KavalanError::NotFound(format!("case {case_id} not found after update"))),
+    #[test]
+    fn h2_verifies_disk_file_hash_and_accepts_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("shot.png");
+        fs::write(&img_path, b"fake-png-evidence").unwrap();
+        let expected = sha256_file_hex(&img_path).unwrap();
+
+        let (conn, c) = setup_case_with_evidence(&expected, Some(img_path.to_string_lossy().into()));
+        let updated = verify_case_with_conn(
+            &conn,
+            &c.id,
+            "Confirmed",
+            "Phishing",
+            "Verified after review",
+            "Notice",
+            Some(true),
+            Some("cap-1".into()),
+            Some(expected.clone()),
+        )
+        .unwrap();
+        assert_eq!(updated.verification.status, VerificationStatus::Confirmed);
+        assert!(updated.verification.screenshot_viewed);
+        assert_eq!(
+            updated.verification.screenshot_sha256_echo.as_deref(),
+            Some(expected.as_str())
+        );
     }
 }
