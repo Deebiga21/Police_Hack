@@ -1,0 +1,13 @@
+{
+  "url_lexical": {
+    "dataset": "malicious_phish.csv",
+    "rows": 641119,
+    "roc_auc": 0.9896
+  },
+  "mendeley_full": {
+    "dataset": "dataset_full.csv",
+    "rows": 88647,
+    "features": 111,
+    "roc_auc": 0.9956
+  }
+}

@@ -26,10 +26,11 @@ from urllib.parse import urlsplit
 import httpx
 
 import capture as cap
+from url_scorer import score_url
 
 SCHEMA_VERSION = "board-1.0"
 OLLAMA_URL = os.getenv("KAVALAN_OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("KAVALAN_OLLAMA_MODEL", "gemma4:e4b")
+OLLAMA_MODEL = os.getenv("KAVALAN_OLLAMA_MODEL", "qwen3:8b-8k")
 OLLAMA_TIMEOUT_S = float(os.getenv("KAVALAN_OLLAMA_TIMEOUT", "60"))
 _llm_slot = asyncio.Semaphore(1)  # AGENTS.md 7.1: at most one concurrent model call
 
@@ -446,7 +447,7 @@ async def _call_llm(a: dict, flags, risk, corr) -> tuple[dict | None, dict]:
         return None, meta
     page = _safe((a.get("capture") or {}).get("text_excerpt"), 2000)
     prompt = USER_TEMPLATE.format(facts=json.dumps(_facts(a, flags, risk, corr), ensure_ascii=False), page=page)
-    body = {"model": OLLAMA_MODEL, "system": SYSTEM_PROMPT, "prompt": prompt, "stream": False, "format": LLM_SCHEMA,
+    body = {"model": OLLAMA_MODEL, "system": SYSTEM_PROMPT, "prompt": prompt, "stream": False, "think": False, "format": LLM_SCHEMA,
             "keep_alive": "10m", "options": {"temperature": 0.1, "seed": 42, "num_ctx": 8192}}
     async with _llm_slot, httpx.AsyncClient(timeout=httpx.Timeout(OLLAMA_TIMEOUT_S, connect=2.0)) as client:
         meta["state"] = await _ollama_state(client)
@@ -469,12 +470,15 @@ async def _call_llm(a: dict, flags, risk, corr) -> tuple[dict | None, dict]:
 # --------------------------------------------------------------------------- public entry point
 async def build_board(analysis: dict, prior_indicators: list[dict] | None = None, use_llm: bool = True) -> dict:
     """Return the board-ready payload. Never raises for Ollama problems."""
+    target_url = analysis.get("initial_url") or (analysis.get("input") or {}).get("normalized_url") or ""
+    ml_assessment = score_url(target_url)
     if analysis.get("status") == "FAILED" or not analysis.get("input", {}).get("normalized_url"):
         return {"schema_version": SCHEMA_VERSION, "generated_at": cap.now_iso(), "source": "RULE",
                 "assessment_status": "SYSTEM_ASSESSMENT_NOT_VERIFIED", "error": analysis.get("error"),
                 "case_summary": "URL could not be analysed.", "investigator_brief": "Input was rejected before any network activity.",
                 "risk_score": 0, "risk_level": "Low", "risk_band": "LOW", "confidence": 0.0, "partial": True,
                 "insufficient_data": True, "risk_components": [], "red_flags": [], "board_nodes": [], "board_edges": [],
+                "ml_assessment": ml_assessment, "ml_risk_score": ml_assessment.get("ml_risk_score"),
                 "ollama": {"state": "disabled", "model": OLLAMA_MODEL, "prompt_hash": None, "error": None}}
     corr = correlate(analysis, prior_indicators)
     flags = derive_flags(analysis, corr if prior_indicators is not None else None)
@@ -500,5 +504,6 @@ async def build_board(analysis: dict, prior_indicators: list[dict] | None = None
     return {"schema_version": SCHEMA_VERSION, "generated_at": cap.now_iso(), "source": "LLM" if llm else "RULE",
             "assessment_status": "SYSTEM_ASSESSMENT_NOT_VERIFIED", "ollama": meta,
             "case_summary": summary, "investigator_brief": brief, **risk,
+            "ml_assessment": ml_assessment, "ml_risk_score": ml_assessment.get("ml_risk_score"),
             "red_flags": [{k: f[k] for k in ("flag", "weight", "evidence", "source")} for f in sorted(flags, key=lambda f: -f["weight"])],
             "board_nodes": nodes, "board_edges": edges}

@@ -35,3 +35,6 @@ __pycache__/
 captures/
 notices/
 .env
+*.joblib
+scripts/data/raw/
+data/raw/
