@@ -138,3 +138,15 @@ def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path):
     out = r2.json()
     assert out["file_path"]
     assert Path(out["file_path"]).is_file()
+
+
+def test_sidecar_token_auth_when_configured(monkeypatch):
+    monkeypatch.setenv("KAVALAN_SIDECAR_TOKEN", "secret-demo-token")
+    r_unauth = client.get("/health")
+    assert r_unauth.status_code == 401
+
+    r_bad = client.get("/health", headers={"X-Kavalan-Token": "wrong"})
+    assert r_bad.status_code == 401
+
+    r_ok = client.get("/health", headers={"X-Kavalan-Token": "secret-demo-token"})
+    assert r_ok.status_code == 200

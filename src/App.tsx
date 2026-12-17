@@ -14,6 +14,7 @@ import {
   listCases,
   updateScoringWeights,
   verifyCase,
+  type VerifyCaseHitlOptions,
 } from "./services/kavalanApi";
 import { InvestigationScene } from "./three/InvestigationScene";
 import type { RoomViewpoint } from "./types/investigationRoom";
@@ -98,9 +99,10 @@ export function App() {
     status: VerificationStatus,
     category: string,
     remarks: string,
-    action: RecommendedAction
+    action: RecommendedAction,
+    hitl?: VerifyCaseHitlOptions
   ) => {
-    const updated = await verifyCase(caseId, status, category, remarks, action);
+    const updated = await verifyCase(caseId, status, category, remarks, action, hitl);
     setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
   };
 
@@ -154,7 +156,7 @@ export function App() {
           caseItem={activeCase}
           onVerifyCase={handleVerifyCase}
           onUpdateWeights={handleUpdateWeights}
-          onGenerateNotice={generateNotice}
+          onGenerateNotice={(id, fmt, officerRank) => generateNotice(id, fmt, officerRank)}
         />
       )}
 

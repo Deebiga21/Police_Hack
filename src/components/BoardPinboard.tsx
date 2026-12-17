@@ -16,6 +16,7 @@ import type {
   RedFlagCategory,
   VerificationStatus,
 } from "../types/kavalan";
+import { formatHitlError, type VerifyCaseHitlOptions } from "../services/kavalanApi";
 import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import { CorrelationGraph } from "./CorrelationGraph";
 
@@ -26,11 +27,25 @@ interface BoardPinboardProps {
     status: VerificationStatus,
     category: string,
     remarks: string,
-    action: RecommendedAction
+    action: RecommendedAction,
+    hitl?: VerifyCaseHitlOptions
   ) => Promise<void>;
   onUpdateWeights: (weights: Record<RedFlagCategory, number>) => Promise<void>;
-  onGenerateNotice: (caseId: string, format: "docx" | "pdf") => Promise<string>;
+  onGenerateNotice: (
+    caseId: string,
+    format: "docx" | "pdf",
+    officerRank?: string
+  ) => Promise<string>;
 }
+
+const ISSUING_RANKS = [
+  { code: "DIG", label: "DIG — Deputy Inspector General (Authorised)" },
+  { code: "IG", label: "IG — Inspector General (Authorised)" },
+  { code: "ADGP", label: "ADGP — Additional DGP (Authorised)" },
+  { code: "DGP", label: "DGP — Director General (Authorised)" },
+  { code: "SP", label: "SP — Superintendent (Below DIG — H5 Blocked)" },
+  { code: "Inspector", label: "Inspector of Police (Below DIG — H5 Blocked)" },
+];
 
 const FRAUD_CATEGORIES = [
   "Phishing / Fake Utility Payment",
@@ -77,7 +92,9 @@ export function BoardPinboard({
   const [evidenceViewed, setEvidenceViewed] = useState(
     caseItem.verification.status === "Confirmed"
   );
+  const [officerRank, setOfficerRank] = useState<string>("DIG");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isOpen, setIsOpen] = useState(true);
 
@@ -125,11 +142,17 @@ export function BoardPinboard({
   const handleSaveVerification = async () => {
     setSaving(true);
     setStatusMessage(null);
+    setStatusIsError(false);
     try {
-      await onVerifyCase(caseItem.id, status, category, remarks, action);
+      await onVerifyCase(caseItem.id, status, category, remarks, action, {
+        screenshotViewed: evidenceViewed,
+        captureId: caseItem.verification.capture_id ?? caseItem.id,
+        screenshotSha256Echo: caseItem.capture.screenshot_sha256 ?? null,
+      });
       setStatusMessage(`Officer decision recorded: ${status}`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Save failed");
+      setStatusIsError(true);
+      setStatusMessage(formatHitlError(err));
     } finally {
       setSaving(false);
     }
@@ -137,13 +160,13 @@ export function BoardPinboard({
 
   const handleNotice = async (format: "docx" | "pdf") => {
     setStatusMessage(null);
+    setStatusIsError(false);
     try {
-      const path = await onGenerateNotice(caseItem.id, format);
+      const path = await onGenerateNotice(caseItem.id, format, officerRank);
       setStatusMessage(`Sec 79(3)(b) ${format.toUpperCase()} ready: ${path}`);
     } catch (err) {
-      setStatusMessage(
-        err instanceof Error ? err.message : "Notice generation blocked"
-      );
+      setStatusIsError(true);
+      setStatusMessage(formatHitlError(err));
     }
   };
 
@@ -334,6 +357,18 @@ export function BoardPinboard({
             onChange={(e) => setRemarks(e.target.value)}
             placeholder="Officer remarks / override rationale..."
           />
+
+          <select
+            value={officerRank}
+            onChange={(e) => setOfficerRank(e.target.value)}
+            aria-label="Issuing Officer Rank (H5)"
+          >
+            {ISSUING_RANKS.map((r) => (
+              <option key={r.code} value={r.code}>
+                {r.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="legal-btn-row">
@@ -376,7 +411,19 @@ export function BoardPinboard({
           </button>
         </div>
 
-        {statusMessage && <div className="dock-toast">{statusMessage}</div>}
+        {statusMessage && (
+          <div
+            className="dock-toast"
+            role={statusIsError ? "alert" : "status"}
+            style={
+              statusIsError
+                ? { borderColor: "#ef4444", color: "#fecaca", background: "rgba(127, 29, 29, 0.45)" }
+                : undefined
+            }
+          >
+            {statusMessage}
+          </div>
+        )}
       </section>
     </aside>
   );

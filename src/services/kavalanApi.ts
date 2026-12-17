@@ -92,13 +92,38 @@ export async function ingestNcrpFile(filePath: string): Promise<CaseRecord[]> {
   );
 }
 
+export interface VerifyCaseHitlOptions {
+  screenshotViewed?: boolean;
+  captureId?: string | null;
+  screenshotSha256Echo?: string | null;
+}
+
+export function formatHitlError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes("EvidenceTampered") || raw.includes("H2:") || raw.includes("SHA-256")) {
+    return `H2 Evidence Gate Blocked: ${raw}`;
+  }
+  if (raw.includes("IssuingAuthorityRankInsufficient") || raw.includes("H5:")) {
+    return `H5 Issuing Authority Gate Blocked: ${raw} (DIG or above required under Rule 3(1)(d)).`;
+  }
+  if (raw.includes("VerificationRequired") || raw.includes("H1:")) {
+    return `H1 Verification Gate Blocked: ${raw}`;
+  }
+  return raw;
+}
+
 export async function verifyCase(
   caseId: string,
   status: VerificationStatus,
   category: string,
   remarks: string,
-  action: RecommendedAction
+  action: RecommendedAction,
+  hitl?: VerifyCaseHitlOptions
 ): Promise<CaseRecord> {
+  const screenshotViewed = hitl?.screenshotViewed ?? false;
+  const captureId = hitl?.captureId ?? null;
+  const screenshotSha256Echo = hitl?.screenshotSha256Echo ?? null;
+
   return callTauriWithFallback<CaseRecord>(
     "verify_case",
     {
@@ -107,11 +132,23 @@ export async function verifyCase(
       category,
       remarks,
       action,
+      screenshot_viewed: screenshotViewed,
+      capture_id: captureId,
+      screenshot_sha256_echo: screenshotSha256Echo,
     },
     () => {
       const idx = mockStore.findIndex((c) => c.id === caseId);
       if (idx === -1) {
         throw new Error(`Case ${caseId} not found`);
+      }
+      if (status === "Confirmed") {
+        if (!screenshotViewed) {
+          throw new Error("H2: screenshot_viewed must be true before confirming a case");
+        }
+        const expectedSha = mockStore[idx].capture.screenshot_sha256;
+        if (expectedSha && (!screenshotSha256Echo || screenshotSha256Echo.toLowerCase() !== expectedSha.toLowerCase())) {
+          throw new Error("H2: EvidenceTampered — echoed screenshot_sha256 does not match stored capture hash");
+        }
       }
       const updated: CaseRecord = {
         ...mockStore[idx],
@@ -120,6 +157,9 @@ export async function verifyCase(
           verified_category: category || null,
           reviewer_remarks: remarks,
           action_recommended: action,
+          screenshot_viewed: screenshotViewed,
+          capture_id: captureId,
+          screenshot_sha256_echo: screenshotSha256Echo,
         },
       };
       mockStore[idx] = updated;
@@ -169,13 +209,25 @@ export async function updateScoringWeights(weightsJson: string): Promise<void> {
   );
 }
 
+const QUALIFYING_ISSUING_RANKS = new Set([
+  "DIG",
+  "DEPUTY INSPECTOR GENERAL OF POLICE",
+  "IG",
+  "INSPECTOR GENERAL OF POLICE",
+  "ADGP",
+  "ADDITIONAL DIRECTOR GENERAL OF POLICE",
+  "DGP",
+  "DIRECTOR GENERAL OF POLICE",
+]);
+
 export async function generateNotice(
   caseId: string,
-  format: "docx" | "pdf"
+  format: "docx" | "pdf",
+  officerRank?: string
 ): Promise<string> {
   return callTauriWithFallback<string>(
     "generate_notice",
-    { case_id: caseId, format },
+    { case_id: caseId, format, officer_rank: officerRank ?? null },
     () => {
       const found = mockStore.find((c) => c.id === caseId);
       if (!found) {
@@ -184,6 +236,11 @@ export async function generateNotice(
       if (found.verification.status !== "Confirmed") {
         throw new Error(
           "HITL Gate (H1): Case must be Confirmed by an officer before generating a Section 79(3)(b) notice."
+        );
+      }
+      if (officerRank && !QUALIFYING_ISSUING_RANKS.has(officerRank.trim().toUpperCase())) {
+        throw new Error(
+          `H5: IssuingAuthorityRankInsufficient — rank '${officerRank}' is below DIG`
         );
       }
       return `%APPDATA%\\Kavalan\\notices\\Sec79_Notice_${found.complaint_id}.${format}`;

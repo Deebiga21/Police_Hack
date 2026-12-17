@@ -35,5 +35,29 @@ Every website/indicator extracted from NCRP produces one `CaseRecord`:
 - `ask_notepad_agent(case_id: string | null, prompt: string) -> { reply: string, action_taken: string | null }`
 
 ## 4. Python Sidecar Local HTTP API (`http://127.0.0.1:8765`)
+All sidecar requests support the optional `X-Kavalan-Token` shared-secret header (enforced when `KAVALAN_SIDECAR_TOKEN` is set).
+
+- `GET /health` -> returns `{ "status": "ok", "contract_version": "1.0.0", "playwright": boolean, "template_loaded": boolean }`
 - `POST /capture` `{ "url": "..." }` -> returns `capture` + `payment_intel` + `visible_text_excerpt`
-- `POST /notice` `{ "case": CaseRecord, "format": "docx" | "pdf", "output_dir": "..." }` -> returns `{ "file_path": "..." }`
+- `POST /analyze-url` `{ "url": "...", "prior_indicators": object[] | null, "use_llm": boolean }` -> returns:
+  - `schema_version`: `"board-1.0"`
+  - `generated_at`: string (ISO-8601 UTC)
+  - `source`: `"LLM" | "RULE"`
+  - `assessment_status`: `"SYSTEM_ASSESSMENT_NOT_VERIFIED"`
+  - `case_summary`: string
+  - `investigator_brief`: string
+  - `risk_score`: number (`0..100`)
+  - `risk_level`: `"Low" | "Medium" | "High" | "Critical"`
+  - `risk_band`: `"LOW" | "MEDIUM" | "HIGH" | "CRITICAL"`
+  - `confidence`: number (`0.0..1.0`)
+  - `partial`: boolean
+  - `insufficient_data`: boolean
+  - `risk_components`: Array<{ component: string, score: number, detail: string }>
+  - `red_flags`: Array<{ flag: string, weight: number, evidence: string, source: string }>
+  - `ml_assessment`: `{ "available": boolean, "ml_prob": number | null, "ml_risk_score": number | null, "model_name"?: string, "calibration"?: string }`
+  - `ml_risk_score`: number | null (`0..100`)
+  - `ollama`: `{ "state": "up" | "down" | "model_missing" | "disabled", "model": string, "prompt_hash": string | null, "error": string | null }`
+  - `board_nodes`: object[]
+  - `board_edges`: object[]
+  - `analysis`: object (full passive capture + DNS/WHOIS/TLS/payment analysis)
+- `POST /notice` `{ "case": CaseRecord, "format": "docx" | "pdf", "output_dir": "..." }` -> returns `{ "file_path": "..." }` (enforces H1/H2/H5 gates)

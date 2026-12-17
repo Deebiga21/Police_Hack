@@ -1,6 +1,6 @@
-use crate::contracts::case_record::{Capture, CaseRecord, PaymentIntel};
+use crate::contracts::case_record::{Capture, CaseRecord, PaymentIntel, CONTRACT_VERSION};
 use crate::error::{KavalanError, Result};
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 
 const SIDECAR_URL: &str = "http://127.0.0.1:8765";
@@ -29,19 +29,75 @@ struct NoticeContractResponse {
     pub file_path: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct HealthResponse {
+    pub status: String,
+    pub contract_version: String,
+    pub playwright: Option<bool>,
+    pub template_loaded: Option<bool>,
+}
+
+pub fn check_major_version(remote_version: &str) -> Result<()> {
+    let local_major = CONTRACT_VERSION.split('.').next().unwrap_or("1");
+    let remote_major = remote_version.split('.').next().unwrap_or("");
+    if remote_major != local_major {
+        return Err(KavalanError::ContractDrift(format!(
+            "sidecar contract_version {remote_version} incompatible with backend {CONTRACT_VERSION}"
+        )));
+    }
+    Ok(())
+}
+
 pub struct SidecarClient {
     http: Client,
+    token: Option<String>,
 }
 
 impl SidecarClient {
     pub fn new() -> Self {
-        Self { http: Client::new() }
+        let token = std::env::var("KAVALAN_SIDECAR_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        Self {
+            http: Client::new(),
+            token,
+        }
+    }
+
+    fn with_token(&self, req: RequestBuilder) -> RequestBuilder {
+        match &self.token {
+            Some(tok) => req.header("X-Kavalan-Token", tok),
+            None => req,
+        }
+    }
+
+    pub fn verify_handshake(&self) -> Result<HealthResponse> {
+        let resp = self
+            .with_token(self.http.get(format!("{SIDECAR_URL}/health")))
+            .send()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar health unreachable: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar health failed ({})",
+                resp.status()
+            )));
+        }
+
+        let health: HealthResponse = resp
+            .json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar health parse error: {e}")))?;
+        check_major_version(&health.contract_version)?;
+        Ok(health)
     }
 
     pub fn capture(&self, url: &str) -> Result<(Capture, PaymentIntel, Option<String>)> {
-        let req = CaptureRequest { url: url.to_string() };
-        let resp: CaptureResponse = self.http
-            .post(format!("{SIDECAR_URL}/capture"))
+        self.verify_handshake()?;
+        let req = CaptureRequest {
+            url: url.to_string(),
+        };
+        let resp: CaptureResponse = self
+            .with_token(self.http.post(format!("{SIDECAR_URL}/capture")))
             .json(&req)
             .send()
             .map_err(|e| KavalanError::Sidecar(format!("sidecar unreachable: {e}")))?
@@ -52,18 +108,23 @@ impl SidecarClient {
     }
 
     pub fn is_available(&self) -> bool {
-        self.http.get(format!("{SIDECAR_URL}/health")).send().is_ok()
+        self.verify_handshake().is_ok()
     }
 
-    pub fn generate_notice(&self, case_rec: &CaseRecord, format: &str, output_dir: &str) -> Result<String> {
+    pub fn generate_notice(
+        &self,
+        case_rec: &CaseRecord,
+        format: &str,
+        output_dir: &str,
+    ) -> Result<String> {
+        self.verify_handshake()?;
         let req = NoticeContractRequest {
             case: case_rec,
             format,
             output_dir,
         };
         let resp = self
-            .http
-            .post(format!("{SIDECAR_URL}/notice"))
+            .with_token(self.http.post(format!("{SIDECAR_URL}/notice")))
             .json(&req)
             .send()
             .map_err(|e| KavalanError::Sidecar(format!("sidecar unreachable for /notice: {e}")))?;
@@ -86,5 +147,18 @@ impl SidecarClient {
 impl Default for SidecarClient {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handshake_accepts_matching_major_and_rejects_drift() {
+        assert!(check_major_version("1.0.0").is_ok());
+        assert!(check_major_version("1.4.2").is_ok());
+        let err = check_major_version("2.0.0").unwrap_err();
+        assert!(matches!(err, KavalanError::ContractDrift(_)));
     }
 }

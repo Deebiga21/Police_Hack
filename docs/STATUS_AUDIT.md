@@ -152,3 +152,29 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 2. **Sidecar Process Supervision:** Spawn/supervise the Python sidecar from Rust `tauri::Builder` with `X-Kavalan-Token` and `contract_version` handshake.
 3. **Retrain `url_lexical_model.joblib`:** Add benign bare-root and `.sbi`/`.gov.in` URLs to the training corpus so the raw model itself does not require allowlist/root damping.
 4. **Update `docs/CONTRACTS.md`:** Document `GET /health` and `POST /analyze-url` formally alongside `POST /capture` and `POST /notice`.
+
+---
+
+## 7. Phase 6 — Frontend HITL Wiring, Docs & Sidecar Handshake
+
+### Changes Implemented
+1. **Frontend HITL Fields & Error UX (`src/types/kavalan.ts`, `src/services/kavalanApi.ts`, `src/App.tsx`, `src/components/BoardPinboard.tsx`):**
+   - Added `screenshot_viewed`, `capture_id`, and `screenshot_sha256_echo` to `VerificationState` and `verifyCase(...)` Tauri IPC args (plus H2 enforcement in mock fallback).
+   - Added `officer_rank` selector (`DIG`, `IG`, `ADGP`, `DGP`, `SP`, `Inspector`) in `BoardPinboard.tsx` and passed `officer_rank` to `generateNotice(...)` Tauri IPC args (plus H5 enforcement in mock fallback).
+   - Added `formatHitlError()` and `role="alert"` error toast styling so H1, H2 (`EvidenceTampered`), and H5 (`IssuingAuthorityRankInsufficient`) rejections display clear officer-facing alerts.
+2. **Contract Documentation (`docs/CONTRACTS.md`):**
+   - Formally documented `GET /health`, `POST /analyze-url` (including `ml_assessment`, `ml_risk_score`, `ollama`, `board_nodes`, `board_edges`), and `X-Kavalan-Token` in Section 4.
+3. **Sidecar Auth & Version Handshake (`sidecar/main.py`, `src-tauri/src/intel/sidecar_client.rs`):**
+   - Added `verify_kavalan_token` HTTP middleware in `sidecar/main.py` checking `X-Kavalan-Token` via `hmac.compare_digest` whenever `KAVALAN_SIDECAR_TOKEN` is set (allowing local dev & `pytest` smoothly when unset).
+   - Updated `SidecarClient` in `src-tauri/src/intel/sidecar_client.rs` to send `X-Kavalan-Token` from `KAVALAN_SIDECAR_TOKEN` and run `verify_handshake()` (`GET /health` + `check_major_version()`) before `/capture` and `/notice`, returning `KavalanError::ContractDrift` on major version mismatch.
+
+### Final Verification Results
+- **Python Sidecar (`pytest -v sidecar/tests/test_sidecar.py`):** **PASS** (`7 passed, 0 failed`, including `test_sidecar_token_auth_when_configured`)
+- **Frontend (`npx tsc --noEmit && npm run build`):** **PASS** (0 errors)
+- **Rust (`cargo test` in `src-tauri/`):** **PASS** (`14 passed, 0 failed`, including `handshake_accepts_matching_major_and_rejects_drift`)
+
+### Demo Readiness
+- **Ready for Demo:**
+  - Full 3D Investigation Room & Green Board UI (`npm run dev` / Tauri) with HITL H1/H2/H4/H5 gates and clear error alerts.
+  - Python Sidecar (`127.0.0.1:8765`) with Playwright passive capture, calibrated `url_lexical_hist_gbdt` scorer, `qwen3:8b-8k` (`think: False`, `num_ctx: 8192`), DOCX/PDF Section 79(3)(b) notice rendering, and optional `X-Kavalan-Token` auth.
+  - Rust Core (`src-tauri/`) with SQLite schema, NCRP ingestion, risk scoring, H1/H2/H4/H5 gates, and contract-versioned sidecar client.

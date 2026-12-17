@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -19,6 +22,18 @@ CONTRACT_VERSION = "1.0.0"
 
 app = FastAPI(title="Kavalan Sidecar", version=CONTRACT_VERSION)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.middleware("http")
+async def verify_kavalan_token(request: Request, call_next):
+    expected = os.getenv("KAVALAN_SIDECAR_TOKEN", "")
+    if expected:
+        provided = request.headers.get("X-Kavalan-Token", "")
+        if not hmac.compare_digest(provided, expected):
+            return JSONResponse(status_code=401, content={"detail": "Invalid or missing X-Kavalan-Token"})
+    return await call_next(request)
+
+
 slots = asyncio.Semaphore(2)
 
 Classification = Literal[

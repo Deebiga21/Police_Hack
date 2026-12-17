@@ -131,6 +131,9 @@ export interface VerificationState {
   verified_category: string | null;
   reviewer_remarks: string;
   action_recommended: RecommendedAction;
+  screenshot_viewed?: boolean;
+  capture_id?: string | null;
+  screenshot_sha256_echo?: string | null;
 }
 
 export interface CaseRecord {
