@@ -5,7 +5,7 @@ use crate::error::Result;
 use std::fs;
 use std::path::PathBuf;
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn export_cases_report(format: String) -> Result<String> {
     let conn = open_db()?;
     let cases = list_cases(&conn)?;

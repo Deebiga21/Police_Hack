@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import board_agent
@@ -36,23 +36,6 @@ async def verify_kavalan_token(request: Request, call_next):
 
 slots = asyncio.Semaphore(2)
 
-Classification = Literal[
-    "Phishing",
-    "Investment Scam",
-    "Fake Shopping",
-    "Loan App Fraud",
-    "Job Scam",
-    "Impersonation",
-    "Payment Fraud",
-    "Other Cyber Fraud",
-]
-Rank = Literal[
-    "Deputy Inspector General of Police",
-    "Inspector General of Police",
-    "Additional Director General of Police",
-    "Director General of Police",
-]
-
 
 class CaptureRequest(BaseModel):
     url: str = Field(min_length=4, max_length=2048)
@@ -64,22 +47,18 @@ class AnalyzeUrlRequest(BaseModel):
     use_llm: bool = True
 
 
-class NoticeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    capture_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    complaint_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{2,63}$")
-    human_verified: Literal[True]
-    classification: Classification
-    reviewer_name: str = Field(min_length=2, max_length=100)
-    reviewer_remarks: str = Field(min_length=10, max_length=3000)
-    unlawful_act: str = Field(min_length=10, max_length=2000)
-    legal_provision: str = Field(min_length=3, max_length=500)
-    intermediary_name: str = Field(min_length=2, max_length=200)
-    intermediary_email: str = Field(max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    officer_name: str = Field(min_length=2, max_length=100)
-    officer_rank: Rank
-    officer_designation: str = Field(min_length=2, max_length=200)
-    domain_intel: str = Field(default="", max_length=2000)
+class IssuingOfficerInfo(BaseModel):
+    name: str
+    rank_code: str
+    designation: str = "CYBER CRIME WING"
+
+
+class ContractNoticeRequest(BaseModel):
+    case: dict[str, Any]
+    format: Literal["docx", "pdf"] = "docx"
+    output_dir: str | None = None
+    issuing_officer: IssuingOfficerInfo | None = None
+    compliance_window_hours: int | None = None
 
 
 def _check_playwright() -> bool:
@@ -93,6 +72,74 @@ def _check_playwright() -> bool:
 def _check_template_loaded() -> bool:
     tpl = Path(__file__).resolve().parent.parent / "docs" / "SECTION_79_TEMPLATE.md"
     return tpl.is_file()
+
+
+def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
+    outcome = rec.get("outcome") or "Success"
+    valid_statuses = {
+        "Success",
+        "Login Required",
+        "CAPTCHA",
+        "Geo-blocked",
+        "Timeout",
+        "DNS Failure",
+        "Suspended",
+        "Access Denied",
+    }
+    cap_status = outcome if outcome in valid_statuses else "Access Denied"
+    pay = rec.get("payment") or {}
+    methods = pay.get("methods") or []
+    gateway_domain = pay.get("gateway_domain")
+    upi_ids = pay.get("upi_ids") or []
+    raw_flags = pay.get("red_flags") or []
+    payment_red_flags = [
+        {
+            "code": f"PAY_{idx + 1}",
+            "label": str(label),
+            "weight": 15.0,
+            "reason": str(label),
+        }
+        for idx, label in enumerate(raw_flags)
+    ]
+    suspicious = bool(payment_red_flags)
+    illegal_ind = "RequiresVerification" if (upi_ids and not gateway_domain) else "No"
+    return {
+        "capture": {
+            "status": cap_status,
+            "http_status": rec.get("http_status"),
+            "screenshot_path": rec.get("screenshot_path"),
+            "screenshot_sha256": rec.get("screenshot_sha256"),
+            "page_title": rec.get("page_title"),
+            "visible_text_excerpt": rec.get("text_excerpt"),
+            "captured_at": rec.get("captured_at"),
+        },
+        "payment_intel": {
+            "modes": methods,
+            "gateway": gateway_domain,
+            "gateway_domain": gateway_domain,
+            "beneficiary_visible": bool(upi_ids),
+            "anonymous_indicator": bool("Crypto" in methods or "Gift Card" in methods),
+            "suspicious_indicator": suspicious,
+            "illegal_gateway_indicator": illegal_ind,
+            "upi_ids": upi_ids,
+            "qr_image_path": rec.get("qr_image_path"),
+            "payment_red_flags": payment_red_flags,
+            "payment_risk_score": min(100.0, len(payment_red_flags) * 20.0),
+        },
+        "visible_text_excerpt": rec.get("text_excerpt"),
+    }
+
+
+def _format_captured_at_ist(captured_at: str | None, ist: timezone) -> str:
+    if not captured_at:
+        return "Not available"
+    try:
+        dt = datetime.fromisoformat(str(captured_at).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(ist).strftime("%d-%m-%Y %H:%M:%S IST")
+    except ValueError:
+        return str(captured_at)
 
 
 @app.get("/health")
@@ -109,7 +156,8 @@ async def health():
 async def capture_endpoint(body: CaptureRequest):
     async with slots:
         try:
-            return await cap.capture(body.url)
+            rec = await cap.capture(body.url)
+            return _map_capture_to_contract(rec)
         except ValueError as e:
             raise HTTPException(422, str(e))
 
@@ -127,28 +175,31 @@ async def analyze_url_endpoint(body: AnalyzeUrlRequest):
         return {**board, "analysis": analysis}
 
 
-class ContractNoticeRequest(BaseModel):
-    case: dict[str, Any]
-    format: Literal["docx", "pdf"] = "docx"
-    output_dir: str | None = None
-
-
 def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
     case = body.case
     verification = case.get("verification") or {}
     if verification.get("status") != "Confirmed":
-        raise HTTPException(400, "H1: generate_notice requires Confirmed verification")
+        raise notice_gen.NoticeError(
+            "H1_NOT_VERIFIED",
+            "H1: generate_notice requires Confirmed verification",
+            {"gate": "H1"},
+            400,
+        )
 
     capture = case.get("capture") or {}
     domain_intel = case.get("domain_intel") or {}
     risk = case.get("website_risk") or {}
-    sha = capture.get("screenshot_sha256") or ""
-    shot_path = capture.get("screenshot_path")
+    sha = (capture.get("screenshot_sha256") or "").strip()
+    shot_path = (capture.get("screenshot_path") or "").strip() or None
 
-    # H2: if a screenshot hash exists on the case, require echoed hash when provided
-    echoed = verification.get("screenshot_sha256_echo")
+    echoed = (verification.get("screenshot_sha256_echo") or "").strip()
     if sha and echoed and echoed.lower() != sha.lower():
-        raise HTTPException(400, "H2: echoed screenshot_sha256 does not match capture hash")
+        raise notice_gen.NoticeError(
+            "EVIDENCE_HASH_MISMATCH",
+            "H2: echoed screenshot_sha256 does not match capture hash",
+            {"gate": "H2"},
+            400,
+        )
 
     ist = timezone(timedelta(hours=5, minutes=30))
     now_ist = datetime.now(ist)
@@ -158,12 +209,25 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
     na = "Not available"
     category = verification.get("verified_category") or risk.get("fraud_type") or "Cyber Fraud"
 
+    default_hours = int(os.getenv("KAVALAN_COMPLIANCE_WINDOW_HOURS", "3"))
+    hours = body.compliance_window_hours if body.compliance_window_hours is not None else default_hours
+
+    iss = body.issuing_officer
+    iss_name = iss.name if iss else "Authorised Issuing Officer"
+    iss_rank = (
+        notice_gen.RANK_LABELS.get(iss.rank_code.upper(), iss.rank_code)
+        if iss
+        else "Deputy Inspector General of Police"
+    )
+    iss_desig = iss.designation if iss else "DIG, Cyber Crime Wing"
+
+    captured_at_raw = capture.get("captured_at")
     ph = {
         "notice.reference_no": ref,
         "notice.date": now_ist.strftime("%d-%m-%Y"),
         "notice.place": "Chennai",
         "notice.letterhead_address": "Cyber Crime Wing, Tamil Nadu Police",
-        "notice.compliance_window_hours": "24",
+        "notice.compliance_window_hours": str(hours),
         "notice.preservation_days": "90",
         "complaint.id": complaint_id,
         "complaint.date": na,
@@ -177,8 +241,8 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
         "target.asn_org": str(domain_intel.get("hosting_org") or domain_intel.get("asn") or na),
         "target.ssl_issuer": str(domain_intel.get("ssl_issuer") or na),
         "evidence.sha256": sha or na,
-        "evidence.captured_at_utc": str(capture.get("captured_at") or na),
-        "evidence.captured_at_ist": now_ist.strftime("%d-%m-%Y %H:%M:%S IST"),
+        "evidence.captured_at_utc": str(captured_at_raw or na),
+        "evidence.captured_at_ist": _format_captured_at_ist(captured_at_raw, ist),
         "evidence.screenshot_filename": Path(shot_path).name if shot_path else na,
         "evidence.http_status": str(capture.get("http_status") or na),
         "evidence.page_title": str(capture.get("page_title") or na),
@@ -195,9 +259,9 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
         "intermediary.address": na,
         "intermediary.email": "nodal@intermediary.invalid",
         "intermediary.portal_url": na,
-        "officer.issuing.name": "Authorised Issuing Officer",
-        "officer.issuing.rank": "Deputy Inspector General of Police",
-        "officer.issuing.designation": "DIG, Cyber Crime Wing",
+        "officer.issuing.name": iss_name,
+        "officer.issuing.rank": iss_rank,
+        "officer.issuing.designation": iss_desig,
         "officer.issuing.email": "ccw@tnpolice.gov.in",
         "officer.issuing.phone": na,
         "officer.issuing.badge_no": na,
@@ -220,8 +284,8 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
         base_filename=safe_base,
         include_annexures=False,
         placeholders=ph,
-        screenshot_path=shot_path if (shot_path and Path(shot_path).is_file()) else None,
-        screenshot_sha256=sha or None,
+        screenshot_path=shot_path or "",
+        screenshot_sha256=sha,
     )
     fmt_info = res.get(body.format) or {}
     file_path = fmt_info.get("path", "") if isinstance(fmt_info, dict) else str(fmt_info)
@@ -229,19 +293,26 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
 
 
 @app.post("/notice")
-def notice_endpoint(payload: dict[str, Any] = Body(...)):
+def notice_endpoint(body: ContractNoticeRequest):
     try:
-        if "case" in payload:
-            req = ContractNoticeRequest.model_validate(payload)
-            return _render_contract_notice(req)
-        req = NoticeRequest.model_validate(payload)
-        return notice_gen.generate_from_capture(req.model_dump())
+        return _render_contract_notice(body)
+    except notice_gen.NoticeError as e:
+        return JSONResponse(
+            status_code=e.status,
+            content={"error": {"code": e.code, "message": e.message, "details": e.details}},
+        )
     except HTTPException:
         raise
-    except FileNotFoundError:
-        raise HTTPException(404, "Unknown capture_id")
+    except FileNotFoundError as e:
+        return JSONResponse(
+            status_code=404,
+            content={"error": {"code": "EVIDENCE_FILE_MISSING", "message": str(e), "details": {}}},
+        )
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        return JSONResponse(
+            status_code=422,
+            content={"error": {"code": "VALIDATION_ERROR", "message": str(e), "details": {}}},
+        )
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ pub struct AppState {
     pub sidecar: SidecarClient,
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn ingest_ncrp_file(file_path: String, state: State<'_, AppState>) -> Result<Vec<CaseRecord>> {
     let conn = open_db()?;
     let mut cases = parse_ncrp_file(&file_path)?;

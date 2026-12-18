@@ -150,3 +150,65 @@ def test_sidecar_token_auth_when_configured(monkeypatch):
 
     r_ok = client.get("/health", headers={"X-Kavalan-Token": "secret-demo-token"})
     assert r_ok.status_code == 200
+
+
+def test_post_notice_tampered_screenshot_returns_error(tmp_path: Path):
+    shot = tmp_path / "evidence.png"
+    shot.write_bytes(b"original-screenshot-bytes")
+    bad_hash = "0" * 64
+
+    tampered_case = {
+        "id": "case-tamper-1",
+        "complaint_id": "TN-NCRP-2026-00099",
+        "raw_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "final_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "domain": "sbi-kyc-update-verify.xyz",
+        "capture": {
+            "http_status": 200,
+            "page_title": "SBI KYC",
+            "screenshot_path": str(shot),
+            "screenshot_sha256": bad_hash,
+            "captured_at": "2026-12-18T07:00:00Z",
+        },
+        "domain_intel": {"resolved_ips": ["203.0.113.10"]},
+        "website_risk": {"fraud_type": "Phishing"},
+        "verification": {
+            "status": "Confirmed",
+            "verified_category": "Phishing",
+            "reviewer_remarks": "Confirmed phishing.",
+            "screenshot_sha256_echo": bad_hash,
+        },
+    }
+    resp = client.post(
+        "/notice",
+        json={"case": tampered_case, "format": "docx", "output_dir": str(tmp_path)},
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["error"]["code"] == "EVIDENCE_HASH_MISMATCH"
+
+
+def test_capture_endpoint_contract_shape():
+    fake_rec = {
+        "outcome": "Success",
+        "http_status": 200,
+        "screenshot_path": None,
+        "screenshot_sha256": None,
+        "page_title": "Fake Bank",
+        "text_excerpt": "Enter UPI PIN",
+        "captured_at": "2026-12-18T07:00:00Z",
+        "qr_image_path": None,
+        "payment": {
+            "methods": ["UPI"],
+            "gateway_domain": None,
+            "upi_ids": ["scam@upi"],
+            "red_flags": ["Direct UPI collection with no recognised payment gateway"],
+        },
+    }
+    with patch.object(main.cap, "capture", new=AsyncMock(return_value=fake_rec)):
+        resp = client.post("/capture", json={"url": "https://example.com"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert set(data.keys()) == {"capture", "payment_intel", "visible_text_excerpt"}
+    assert data["capture"]["status"] == "Success"
+    assert data["payment_intel"]["upi_ids"] == ["scam@upi"]

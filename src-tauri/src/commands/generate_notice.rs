@@ -2,8 +2,8 @@ use crate::contracts::case_record::{ActionRecommended, VerificationStatus};
 use crate::db::cases::{get_case, update_case};
 use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
-use crate::intel::sidecar_client::SidecarClient;
-use rusqlite::Connection;
+use crate::intel::sidecar_client::{IssuingOfficerPayload, SidecarClient};
+use rusqlite::{Connection, OptionalExtension};
 use std::fs;
 use std::path::PathBuf;
 
@@ -23,30 +23,46 @@ fn is_qualifying_rank(rank: &str) -> bool {
     QUALIFYING_RANKS.iter().any(|r| *r == upper)
 }
 
-pub fn check_issuing_authority(conn: &Connection, officer_rank: Option<&str>) -> Result<()> {
-    if let Some(rank) = officer_rank {
+/// F-07: Never blindly trust client-supplied `officer_rank`.
+/// Always verify an active issuing authority (DIG or above) in the `officers` table.
+pub fn check_issuing_authority(
+    conn: &Connection,
+    client_rank: Option<&str>,
+) -> Result<IssuingOfficerPayload> {
+    if let Some(rank) = client_rank {
         if !is_qualifying_rank(rank) {
             return Err(KavalanError::IssuingAuthorityRankInsufficient(format!(
                 "H5: rank '{rank}' is below Deputy Inspector General (DIG)"
             )));
         }
-        return Ok(());
     }
 
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM officers WHERE is_issuing_authority = 1 AND active = 1",
-        [],
-        |row| row.get(0),
-    )?;
-    if count < 1 {
-        return Err(KavalanError::IssuingAuthorityRankInsufficient(
-            "H5: no active officer with is_issuing_authority = 1 (DIG or above) configured".into(),
-        ));
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT name, rank_code, designation
+             FROM officers
+             WHERE is_issuing_authority = 1
+               AND active = 1
+               AND UPPER(rank_code) IN ('DIG', 'IG', 'ADGP', 'DGP')
+             LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+
+    match row {
+        Some((name, rank_code, designation)) => Ok(IssuingOfficerPayload {
+            name,
+            rank_code,
+            designation,
+        }),
+        None => Err(KavalanError::IssuingAuthorityRankInsufficient(
+            "H5: no active officer with is_issuing_authority = 1 (DIG or above) configured in officers table".into(),
+        )),
     }
-    Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn generate_notice(
     case_id: String,
     format: String,
@@ -71,8 +87,8 @@ pub fn generate_notice(
         ));
     }
 
-    // H5: Authorised issuer gate (DIG or above / officers.is_issuing_authority = 1)
-    check_issuing_authority(&conn, officer_rank.as_deref())?;
+    // H5: Authorised issuer gate verified against `officers` table
+    let verified_officer = check_issuing_authority(&conn, officer_rank.as_deref())?;
 
     let notices_dir = app_notices_dir()?;
     let sidecar = SidecarClient::new();
@@ -80,6 +96,7 @@ pub fn generate_notice(
         &case_rec,
         &format,
         &notices_dir.to_string_lossy(),
+        Some(&verified_officer),
     )?;
 
     case_rec.verification.action_recommended = ActionRecommended::Notice;
@@ -111,10 +128,10 @@ mod tests {
     }
 
     #[test]
-    fn h5_rejects_when_no_issuing_authority_officer_in_db() {
+    fn h5_rejects_client_dig_when_no_db_issuing_authority_exists() {
         let conn = Connection::open_in_memory().unwrap();
         schema::init(&conn).unwrap();
-        let err = check_issuing_authority(&conn, None).unwrap_err();
+        let err = check_issuing_authority(&conn, Some("DIG")).unwrap_err();
         assert!(matches!(
             err,
             KavalanError::IssuingAuthorityRankInsufficient(_)
@@ -122,20 +139,18 @@ mod tests {
     }
 
     #[test]
-    fn h5_allows_dig_rank_and_db_issuing_authority() {
+    fn h5_allows_when_db_issuing_authority_is_configured() {
         let conn = Connection::open_in_memory().unwrap();
         schema::init(&conn).unwrap();
-        assert!(check_issuing_authority(&conn, Some("DIG")).is_ok());
-        assert!(
-            check_issuing_authority(&conn, Some("Deputy Inspector General of Police")).is_ok()
-        );
-
         conn.execute(
             "INSERT INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
              VALUES ('off-1', 'Test DIG', 'DIG', 'DIG Cyber Crime', 1, 1)",
             [],
         )
         .unwrap();
+        let officer = check_issuing_authority(&conn, Some("DIG")).unwrap();
+        assert_eq!(officer.name, "Test DIG");
+        assert_eq!(officer.rank_code, "DIG");
         assert!(check_issuing_authority(&conn, None).is_ok());
     }
 }

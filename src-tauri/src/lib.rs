@@ -17,6 +17,9 @@ fn greet(name: &str) -> String {
 }
 
 pub fn run() {
+    // S-01: Ensure KAVALAN_SIDECAR_TOKEN exists before AppState / SidecarClient is constructed.
+    let _ = supervisor::ensure_sidecar_token();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(supervisor::ManagedProcesses::default())
@@ -36,7 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::ingest::ingest_ncrp_file,
-            commands::list_cases::list_cases_cmd,
+            commands::list_cases::list_cases,
             commands::get_case::get_case_detail,
             commands::verify_case::verify_case,
             commands::update_weights::update_scoring_weights,

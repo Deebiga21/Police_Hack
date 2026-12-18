@@ -328,12 +328,14 @@ def render_notice(*, template_path: Path, template_version: str | None, formats:
     if missing:
         raise NoticeError("TEMPLATE_PLACEHOLDER_MISSING", "Template placeholders are missing or empty", {"missing": missing})
     image = None
-    if any(b["t"] == "image" for b in blocks):
+    if screenshot_path:
         image = Path(screenshot_path)
         if not image.is_file():
             raise NoticeError("EVIDENCE_FILE_MISSING", "Screenshot file not found")
-        if hashlib.sha256(image.read_bytes()).hexdigest() != screenshot_sha256.lower():
+        if screenshot_sha256 and hashlib.sha256(image.read_bytes()).hexdigest() != screenshot_sha256.lower():
             raise NoticeError("EVIDENCE_HASH_MISMATCH", "Screenshot no longer matches its SHA-256")
+    elif any(b["t"] == "image" for b in blocks):
+        raise NoticeError("EVIDENCE_FILE_MISSING", "Screenshot file not found")
     for b in blocks:  # validate characters up front so a failure writes no files
         for ln in _texts(b):
             for t_, *_ in runs(ln, values):

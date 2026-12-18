@@ -106,18 +106,22 @@ pub fn ensure_ollama_running(state: &ManagedProcesses) {
     }
 }
 
-pub fn ensure_sidecar_running(state: &ManagedProcesses) {
-    let token = std::env::var("KAVALAN_SIDECAR_TOKEN")
+pub fn ensure_sidecar_token() -> String {
+    std::env::var("KAVALAN_SIDECAR_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
             let tok = uuid::Uuid::new_v4().simple().to_string();
-            // SAFETY: called once during single-threaded Tauri setup before workers spawn.
+            // SAFETY: called once during single-threaded Tauri startup before workers spawn.
             unsafe {
                 std::env::set_var("KAVALAN_SIDECAR_TOKEN", &tok);
             }
             tok
-        });
+        })
+}
+
+pub fn ensure_sidecar_running(state: &ManagedProcesses) {
+    let token = ensure_sidecar_token();
 
     let client = match Client::builder().timeout(Duration::from_millis(1500)).build() {
         Ok(c) => c,

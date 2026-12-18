@@ -17,11 +17,19 @@ struct CaptureResponse {
     pub visible_text_excerpt: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct IssuingOfficerPayload {
+    pub name: String,
+    pub rank_code: String,
+    pub designation: String,
+}
+
 #[derive(Debug, Serialize)]
 struct NoticeContractRequest<'a> {
     pub case: &'a CaseRecord,
     pub format: &'a str,
     pub output_dir: &'a str,
+    pub issuing_officer: Option<&'a IssuingOfficerPayload>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,12 +125,14 @@ impl SidecarClient {
         case_rec: &CaseRecord,
         format: &str,
         output_dir: &str,
+        issuing_officer: Option<&IssuingOfficerPayload>,
     ) -> Result<String> {
         self.verify_handshake()?;
         let req = NoticeContractRequest {
             case: case_rec,
             format,
             output_dir,
+            issuing_officer,
         };
         let resp = self
             .with_token(self.http.post(format!("{SIDECAR_URL}/notice")))

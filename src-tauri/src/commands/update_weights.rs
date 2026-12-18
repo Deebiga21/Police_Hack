@@ -3,7 +3,7 @@ use crate::db::weights::{set_weights, ScoringWeights};
 use crate::error::Result;
 use serde_json;
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn update_scoring_weights(weights_json: String) -> Result<()> {
     let conn = open_db()?;
     let weights: ScoringWeights = serde_json::from_str(&weights_json)

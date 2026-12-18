@@ -57,8 +57,13 @@ pub fn verify_case_with_conn(
     };
 
     let viewed = screenshot_viewed.unwrap_or(false);
+    let trimmed_category = category.trim();
+    let normalized_echo = screenshot_sha256_echo
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
 
-    // H2: Evidence must be viewed and SHA-256 echoed & re-verified on disk for CONFIRMED decisions.
+    // H2: Evidence must be viewed, non-empty category + stored hash/path present, echoed & re-hashed on disk.
     if verification_status == VerificationStatus::Confirmed {
         if !viewed {
             return Err(KavalanError::VerificationRequired(
@@ -66,53 +71,65 @@ pub fn verify_case_with_conn(
             ));
         }
 
-        if let Some(expected_sha) = existing
+        if trimmed_category.is_empty() {
+            return Err(KavalanError::InvalidInput(
+                "H2: a non-empty verified fraud category is required for Confirmed".into(),
+            ));
+        }
+
+        let expected_sha = existing
             .capture
             .screenshot_sha256
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            let echoed = screenshot_sha256_echo
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    KavalanError::VerificationRequired(
-                        "H2: screenshot_sha256_echo is required to confirm evidence".into(),
-                    )
-                })?;
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                KavalanError::VerificationRequired(
+                    "H2: capture has no stored screenshot_sha256; cannot confirm without evidence".into(),
+                )
+            })?;
 
-            if !echoed.eq_ignore_ascii_case(expected_sha) {
-                return Err(KavalanError::EvidenceTampered(
-                    "H2: echoed screenshot_sha256 does not match stored capture hash".into(),
-                ));
-            }
+        let path_str = existing
+            .capture
+            .screenshot_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                KavalanError::VerificationRequired(
+                    "H2: capture has no stored screenshot_path; cannot confirm without evidence".into(),
+                )
+            })?;
 
-            if let Some(path_str) = existing
-                .capture
-                .screenshot_path
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                let path = Path::new(path_str);
-                if !path.is_file() {
-                    return Err(KavalanError::EvidenceTampered(format!(
-                        "H2: evidence screenshot missing on disk: {path_str}"
-                    )));
-                }
-                let actual_sha = sha256_file_hex(path)?;
-                if !actual_sha.eq_ignore_ascii_case(expected_sha) {
-                    return Err(KavalanError::EvidenceTampered(
-                        "H2: screenshot file on disk failed SHA-256 integrity check".into(),
-                    ));
-                }
-            }
+        let echoed = normalized_echo.as_deref().ok_or_else(|| {
+            KavalanError::VerificationRequired(
+                "H2: screenshot_sha256_echo is required to confirm evidence".into(),
+            )
+        })?;
+
+        if echoed != expected_sha {
+            return Err(KavalanError::EvidenceTampered(
+                "H2: echoed screenshot_sha256 does not match stored capture hash".into(),
+            ));
+        }
+
+        let path = Path::new(path_str);
+        if !path.is_file() {
+            return Err(KavalanError::EvidenceTampered(format!(
+                "H2: evidence screenshot missing on disk: {path_str}"
+            )));
+        }
+        let actual_sha = sha256_file_hex(path)?;
+        if actual_sha != expected_sha {
+            return Err(KavalanError::EvidenceTampered(
+                "H2: screenshot file on disk failed SHA-256 integrity check".into(),
+            ));
         }
     }
 
-    let overrode_system = !category.is_empty()
+    let overrode_system = !trimmed_category.is_empty()
         && !existing.website_risk.fraud_type.is_empty()
-        && !category.eq_ignore_ascii_case(&existing.website_risk.fraud_type);
+        && !trimmed_category.eq_ignore_ascii_case(&existing.website_risk.fraud_type);
     if overrode_system && remarks.trim().is_empty() {
         return Err(KavalanError::InvalidInput(
             "H4: reviewer_remarks is mandatory when overriding system classification".into(),
@@ -121,16 +138,16 @@ pub fn verify_case_with_conn(
 
     let verification = Verification {
         status: verification_status,
-        verified_category: if category.is_empty() {
+        verified_category: if trimmed_category.is_empty() {
             None
         } else {
-            Some(category.to_string())
+            Some(trimmed_category.to_string())
         },
         reviewer_remarks: remarks.to_string(),
         action_recommended,
         screenshot_viewed: viewed,
         capture_id,
-        screenshot_sha256_echo,
+        screenshot_sha256_echo: normalized_echo,
         supersedes_id: None,
         overrode_system,
     };
@@ -141,7 +158,7 @@ pub fn verify_case_with_conn(
         .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found after update")))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn verify_case(
     case_id: String,
     status: String,
@@ -172,14 +189,14 @@ mod tests {
     use crate::db::cases::insert_case;
     use crate::db::schema;
 
-    fn setup_case_with_evidence(sha: &str, path: Option<String>) -> (Connection, CaseRecord) {
+    fn setup_case_with_evidence(sha: Option<&str>, path: Option<String>) -> (Connection, CaseRecord) {
         let conn = Connection::open_in_memory().unwrap();
         schema::init(&conn).unwrap();
         let mut c = CaseRecord::default();
         c.id = "case-h2-test".into();
         c.complaint_id = "TN-NCRP-2026-99999".into();
         c.domain = "phish-example.test".into();
-        c.capture.screenshot_sha256 = Some(sha.into());
+        c.capture.screenshot_sha256 = sha.map(str::to_string);
         c.capture.screenshot_path = path;
         insert_case(&conn, &c).unwrap();
         (conn, c)
@@ -187,7 +204,7 @@ mod tests {
 
     #[test]
     fn h2_rejects_confirmed_without_screenshot_viewed() {
-        let (conn, c) = setup_case_with_evidence("abc123", None);
+        let (conn, c) = setup_case_with_evidence(Some("abc123"), Some("shot.png".into()));
         let err = verify_case_with_conn(
             &conn,
             &c.id,
@@ -204,8 +221,49 @@ mod tests {
     }
 
     #[test]
+    fn confirm_without_stored_hash_is_rejected() {
+        let (conn, c) = setup_case_with_evidence(None, None);
+        let err = verify_case_with_conn(
+            &conn,
+            &c.id,
+            "Confirmed",
+            "Phishing",
+            "Verified",
+            "Notice",
+            Some(true),
+            None,
+            Some("abc123".into()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, KavalanError::VerificationRequired(_)));
+    }
+
+    #[test]
+    fn confirm_without_category_is_rejected() {
+        let (conn, c) = setup_case_with_evidence(Some("abc123"), Some("shot.png".into()));
+        let err = verify_case_with_conn(
+            &conn,
+            &c.id,
+            "Confirmed",
+            "   ",
+            "Verified",
+            "Notice",
+            Some(true),
+            None,
+            Some("abc123".into()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, KavalanError::InvalidInput(_)));
+    }
+
+    #[test]
     fn h2_rejects_mismatched_sha256_echo() {
-        let (conn, c) = setup_case_with_evidence("abc123", None);
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("shot.png");
+        fs::write(&img_path, b"fake-png-evidence").unwrap();
+        let expected = sha256_file_hex(&img_path).unwrap();
+
+        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
         let err = verify_case_with_conn(
             &conn,
             &c.id,
@@ -228,7 +286,7 @@ mod tests {
         fs::write(&img_path, b"fake-png-evidence").unwrap();
         let expected = sha256_file_hex(&img_path).unwrap();
 
-        let (conn, c) = setup_case_with_evidence(&expected, Some(img_path.to_string_lossy().into()));
+        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
         let updated = verify_case_with_conn(
             &conn,
             &c.id,
@@ -238,7 +296,7 @@ mod tests {
             "Notice",
             Some(true),
             Some("cap-1".into()),
-            Some(expected.clone()),
+            Some(format!("  {}  ", expected.to_uppercase())),
         )
         .unwrap();
         assert_eq!(updated.verification.status, VerificationStatus::Confirmed);

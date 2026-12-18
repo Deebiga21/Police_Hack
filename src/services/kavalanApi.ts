@@ -16,7 +16,11 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-let usingMockFallback = !isTauriRuntime();
+export function isMockEnvEnabled(): boolean {
+  return import.meta.env.VITE_MOCK_IPC === "1";
+}
+
+let usingMockFallback = !isTauriRuntime() || isMockEnvEnabled();
 
 export function isUsingMockBackend(): boolean {
   return usingMockFallback;
@@ -27,20 +31,13 @@ async function callTauriWithFallback<T>(
   args: Record<string, unknown>,
   fallback: () => T
 ): Promise<T> {
-  if (!isTauriRuntime()) {
+  if (!isTauriRuntime() || isMockEnvEnabled()) {
     usingMockFallback = true;
     return fallback();
   }
-  try {
-    const result = await invoke<T>(command, args);
-    usingMockFallback = false;
-    return result;
-  } catch (err) {
-    // Graceful fallback when running Tauri dev before Rust IPC commands are merged
-    console.warn(`[kavalanApi] Falling back to mock for "${command}":`, err);
-    usingMockFallback = true;
-    return fallback();
-  }
+  const result = await invoke<T>(command, args);
+  usingMockFallback = false;
+  return result;
 }
 
 export async function listCases(): Promise<CaseRecord[]> {

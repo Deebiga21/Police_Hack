@@ -10,7 +10,7 @@ pub struct NotepadResponse {
     pub action_taken: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn ask_notepad_agent(
     case_id: Option<String>,
     prompt: String,
