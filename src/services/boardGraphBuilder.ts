@@ -577,16 +577,97 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     }
   });
 
-  // Evenly space Row 3 cards across xPct [18..82] so no cards overlap
-  row3Nodes.forEach((n, i) => {
-    const count = row3Nodes.length;
-    n.xPct = count === 1 ? 50 : 18 + (i / (count - 1)) * 64;
-    n.yPct = 83;
+  // Group existing evidence nodes into organised horizontal sections (never creating empty sections)
+  const sectionDefs: Array<{
+    id: string;
+    label: string;
+    kinds: EvidenceNode["kind"][];
+  }> = [
+    { id: "case", label: "Case & Capture", kinds: ["complaint", "screenshot"] },
+    { id: "risk", label: "Risk & Triage", kinds: ["risk", "notes"] },
+    { id: "infra", label: "Domain & Hosting", kinds: ["domain", "ip", "tls"] },
+    { id: "payment", label: "Channels & Payment", kinds: ["upi"] },
+    { id: "related", label: "Correlated Infrastructure", kinds: ["related"] },
+  ];
+
+  const grouped: Array<{ id: string; label: string; items: EvidenceNode[] }> = [];
+  const assignedIds = new Set<string>();
+
+  for (const def of sectionDefs) {
+    const items = nodes.filter(
+      (n) => def.kinds.includes(n.kind) && !assignedIds.has(n.id)
+    );
+    if (items.length > 0) {
+      items.forEach((n) => assignedIds.add(n.id));
+      grouped.push({ id: def.id, label: def.label, items });
+    }
+  }
+
+  const remaining = nodes.filter((n) => !assignedIds.has(n.id));
+  if (remaining.length > 0) {
+    grouped.push({ id: "other", label: "Additional Evidence", items: remaining });
+  }
+
+  // Lay out each section into 2-row columns with a small section gap between groups
+  const colSlots: Array<{ sectionId: string; label: string; colIndex: number; items: EvidenceNode[] }> = [];
+  let cursorCol = 0;
+
+  grouped.forEach((sec, secIdx) => {
+    const secCols = Math.ceil(sec.items.length / 2);
+    for (let c = 0; c < secCols; c++) {
+      const pair = sec.items.slice(c * 2, c * 2 + 2);
+      colSlots.push({
+        sectionId: sec.id,
+        label: sec.label,
+        colIndex: cursorCol,
+        items: pair,
+      });
+      cursorCol += 1;
+    }
+    if (secIdx < grouped.length - 1) {
+      cursorCol += 0.35; // subtle visual breathing room between sections
+    }
   });
+
+  const totalColSpan = Math.max(1, cursorCol - 0.35);
+  const colPitch = 0.72; // 0.56m card + 0.16m clear gap
+  const boardWidthUnits = Math.max(3.6, totalColSpan * colPitch + 0.65);
+  const usableHalfW = (boardWidthUnits - 0.24) / 2;
+  const contentSpan = (totalColSpan - 1) * colPitch;
+  const startX = -contentSpan / 2;
+
+  const sectionAccum = new Map<string, { label: string; sumPct: number; count: number }>();
+
+  colSlots.forEach((slot) => {
+    const worldX = startX + slot.colIndex * colPitch;
+    const xPct = 50 + (worldX / usableHalfW) * 50;
+
+    slot.items.forEach((n, rowIdx) => {
+      n.xPct = xPct;
+      n.yPct = slot.items.length === 1 ? 48 : rowIdx === 0 ? 29 : 71;
+    });
+
+    const cur = sectionAccum.get(slot.sectionId) ?? {
+      label: slot.label,
+      sumPct: 0,
+      count: 0,
+    };
+    cur.sumPct += xPct;
+    cur.count += 1;
+    sectionAccum.set(slot.sectionId, cur);
+  });
+
+  const sections = Array.from(sectionAccum.entries()).map(([id, v]) => ({
+    id,
+    label: v.label,
+    xPct: v.sumPct / v.count,
+  }));
 
   return {
     caseId: caseItem.id,
     nodes,
     edges,
+    boardWidthUnits,
+    sections,
   };
 }
