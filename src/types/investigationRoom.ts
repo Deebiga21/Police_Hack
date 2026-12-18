@@ -51,8 +51,16 @@ export interface EvidenceEdge {
   status: EdgeVerificationStyle;
 }
 
+export interface BoardSection {
+  id: string;
+  label: string;
+  xPct: number;
+}
+
 export interface CaseBoardGraph {
   caseId: string;
   nodes: EvidenceNode[];
   edges: EvidenceEdge[];
+  boardWidthUnits?: number;
+  sections?: BoardSection[];
 }

@@ -4,6 +4,7 @@ import * as THREE from "three";
 
 interface DeskEnvironmentProps {
   isRoomView?: boolean;
+  boardWidth?: number;
   onClickTable?: () => void;
   onClickBoard?: () => void;
 }
@@ -178,9 +179,12 @@ function createFeltMaps(): {
 
 export function DeskEnvironment({
   isRoomView = false,
+  boardWidth = 3.6,
   onClickTable,
   onClickBoard,
 }: DeskEnvironmentProps) {
+  const safeBoardW = Math.max(3.6, boardWidth);
+  const halfBoardW = safeBoardW / 2;
   const deskMaps = useMemo(() => createWoodMaps("#3d2415"), []);
   const frameMaps = useMemo(() => createWoodMaps("#4b2e1b"), []);
   const floorMaps = useMemo(() => createWoodMaps("#171311"), []);
@@ -342,7 +346,7 @@ export function DeskEnvironment({
         }}
       >
         <mesh receiveShadow>
-          <boxGeometry args={[3.6, 1.8, 0.04]} />
+          <boxGeometry args={[safeBoardW, 1.8, 0.04]} />
           <meshStandardMaterial
             map={feltMaps.map}
             normalMap={feltMaps.normalMap}
@@ -353,18 +357,18 @@ export function DeskEnvironment({
 
         {/* Wooden Frame with Real Depth (8 cm) */}
         <mesh castShadow receiveShadow position={[0, 0.935, 0.02]}>
-          <boxGeometry args={[3.74, 0.07, 0.08]} />
+          <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.08]} />
           <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
         </mesh>
         <mesh castShadow receiveShadow position={[0, -0.935, 0.03]}>
-          <boxGeometry args={[3.74, 0.07, 0.1]} />
+          <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.1]} />
           <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
         </mesh>
-        <mesh castShadow receiveShadow position={[-1.835, 0, 0.02]}>
+        <mesh castShadow receiveShadow position={[-(halfBoardW + 0.035), 0, 0.02]}>
           <boxGeometry args={[0.07, 1.8, 0.08]} />
           <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
         </mesh>
-        <mesh castShadow receiveShadow position={[1.835, 0, 0.02]}>
+        <mesh castShadow receiveShadow position={[halfBoardW + 0.035, 0, 0.02]}>
           <boxGeometry args={[0.07, 1.8, 0.08]} />
           <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
         </mesh>

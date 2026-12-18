@@ -73,15 +73,15 @@ export function CaseFolder3D({
     const speed = Math.min(1, delta * 9);
     if (groupRef.current) {
       const targetY =
-        position[1] + (isSelected ? 0.022 : hovered && isInteractive ? 0.014 : 0);
-      const targetZ = position[2] + (isSelected ? 0.032 : 0);
+        position[1] + (isSelected ? 0.032 : hovered && isInteractive ? 0.02 : 0);
+      const targetZ = position[2] + (isSelected ? 0.036 : 0);
       groupRef.current.position.y +=
         (targetY - groupRef.current.position.y) * speed;
       groupRef.current.position.z +=
         (targetZ - groupRef.current.position.z) * speed;
     }
     if (coverPivotRef.current) {
-      const targetRotX = isSelected ? -0.2 : hovered && isInteractive ? -0.05 : 0;
+      const targetRotX = isSelected ? -0.22 : hovered && isInteractive ? -0.08 : 0;
       coverPivotRef.current.rotation.x +=
         (targetRotX - coverPivotRef.current.rotation.x) * speed;
     }
@@ -148,12 +148,12 @@ export function CaseFolder3D({
         document.body.style.cursor = "auto";
       }}
     >
-      {/* Subtle warm point light highlight on selected folder */}
-      {isSelected && (
+      {/* Subtle warm point light highlight on hovered or selected folder */}
+      {highlighted && (
         <pointLight
-          position={[0, 0.22, 0.04]}
-          intensity={0.45}
-          distance={0.65}
+          position={[0, 0.28, 0.04]}
+          intensity={isSelected ? 0.55 : 0.35}
+          distance={0.85}
           color="#fbbf24"
         />
       )}
@@ -161,20 +161,20 @@ export function CaseFolder3D({
       {/* Subtle selection ring */}
       {highlighted && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]}>
-          <ringGeometry args={[0.24, 0.265, 36]} />
+          <ringGeometry args={[0.37, 0.405, 42]} />
           <meshStandardMaterial
             color="#f59e0b"
             emissive="#f59e0b"
-            emissiveIntensity={isSelected ? 1.1 : 0.6}
+            emissiveIntensity={isSelected ? 1.1 : 0.65}
             transparent
-            opacity={isSelected ? 0.65 : 0.38}
+            opacity={isSelected ? 0.7 : 0.42}
           />
         </mesh>
       )}
 
-      {/* Folder Bottom Cover (0.38m x 0.006m x 0.27m) */}
-      <mesh receiveShadow castShadow position={[0, 0.003, 0]}>
-        <boxGeometry args={[0.38, 0.006, 0.27]} />
+      {/* Folder Bottom Cover (0.60m x 0.010m x 0.40m — enlarged ~60% width, ~50% height) */}
+      <mesh receiveShadow castShadow position={[0, 0.005, 0]}>
+        <boxGeometry args={[0.6, 0.01, 0.4]} />
         <meshStandardMaterial
           color={highlighted ? "#e5c68d" : "#d4b073"}
           roughness={0.84}
@@ -183,37 +183,37 @@ export function CaseFolder3D({
       </mesh>
 
       {/* Folder Top-Left Index Tab */}
-      <mesh receiveShadow castShadow position={[-0.105, 0.0035, -0.146]}>
-        <boxGeometry args={[0.14, 0.005, 0.028]} />
+      <mesh receiveShadow castShadow position={[-0.175, 0.0055, -0.218]}>
+        <boxGeometry args={[0.21, 0.008, 0.042]} />
         <meshStandardMaterial color={riskStyle.tab} roughness={0.8} />
       </mesh>
 
       {/* Stacked Internal Paper Sheets peeking out slightly */}
       <mesh
         receiveShadow
-        position={[0.008, 0.007, -0.006]}
+        position={[0.012, 0.0115, -0.008]}
         rotation={[0, 0.02, 0]}
       >
-        <boxGeometry args={[0.345, 0.0025, 0.248]} />
+        <boxGeometry args={[0.55, 0.0045, 0.365]} />
         <meshStandardMaterial color="#f1f5f9" roughness={0.92} />
       </mesh>
       <mesh
         receiveShadow
-        position={[-0.006, 0.0095, 0.004]}
+        position={[-0.009, 0.016, 0.006]}
         rotation={[0, -0.018, 0]}
       >
-        <boxGeometry args={[0.342, 0.0025, 0.244]} />
+        <boxGeometry args={[0.545, 0.0045, 0.36]} />
         <meshStandardMaterial color="#fffef5" roughness={0.92} />
       </mesh>
-      <mesh receiveShadow position={[0.004, 0.012, -0.002]}>
-        <boxGeometry args={[0.338, 0.0025, 0.24]} />
+      <mesh receiveShadow position={[0.006, 0.0205, -0.003]}>
+        <boxGeometry args={[0.54, 0.0045, 0.355]} />
         <meshStandardMaterial color="#f8fafc" roughness={0.9} />
       </mesh>
 
-      {/* Articulated Hinged Top Manila Cover (pivots at back spine z = -0.135) */}
-      <group ref={coverPivotRef} position={[0, 0.014, -0.135]}>
-        <mesh receiveShadow castShadow position={[0, 0, 0.135]}>
-          <boxGeometry args={[0.375, 0.0045, 0.265]} />
+      {/* Articulated Hinged Top Manila Cover (pivots at back spine z = -0.195) */}
+      <group ref={coverPivotRef} position={[0, 0.024, -0.195]}>
+        <mesh receiveShadow castShadow position={[0, 0, 0.195]}>
+          <boxGeometry args={[0.59, 0.0075, 0.39]} />
           <meshStandardMaterial
             color={highlighted ? "#ebd09c" : "#dec089"}
             roughness={0.82}
@@ -227,13 +227,38 @@ export function CaseFolder3D({
             transform
             zIndexRange={[5, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
-            position={[0, 0.0035, 0.135]}
-            scale={0.048}
-            style={{ pointerEvents: "none", userSelect: "none" }}
+            position={[0, 0.005, 0.195]}
+            scale={0.074}
+            style={{ pointerEvents: "auto", userSelect: "none" }}
           >
             <div
               className={`folder-3d-label ${isSelected ? "selected" : ""}`}
               style={{ borderColor: riskStyle.border }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Open case ${caseItem.complaint_id}: ${caseItem.domain}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(caseItem, position);
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+              }}
+              onMouseEnter={() => {
+                setHovered(true);
+                document.body.style.cursor = "pointer";
+              }}
+              onMouseLeave={() => {
+                setHovered(false);
+                document.body.style.cursor = "auto";
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelect(caseItem, position);
+                }
+              }}
             >
               <div className="folder-3d-top">
                 <span className="folder-3d-id">{caseItem.complaint_id}</span>

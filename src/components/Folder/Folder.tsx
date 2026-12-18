@@ -382,7 +382,7 @@ const placeFlap = (
     const tidy = layout === "row";
     return {
       x: g.w / 2 + (col - rowMid) * step,
-      y: lift - row * rowStep + (tidy ? 0 : (SPREAD_DROP[rank % 6] ?? 0) * g.h * 0.7),
+      y: lift + row * rowStep + (tidy ? 0 : (SPREAD_DROP[rank % 6] ?? 0) * g.h * 0.7),
       z: 0,
       r: tidy ? 0 : (SPREAD_TURN[rank % 6] ?? 0) * 0.55,
       ry: 0,

@@ -7,26 +7,34 @@ import type {
   EvidenceEdge,
   EvidenceNode,
 } from "../types/investigationRoom";
+import { ExpandableEvidencePaper } from "../components/room/ExpandableEvidencePaper";
 
 export const BOARD_ORIGIN: [number, number, number] = [0, 1.75, -2.86];
-export const BOARD_HALF_W = 1.52;
-export const BOARD_HALF_H = 0.72;
+export const BOARD_HALF_W = 1.6;
+export const BOARD_HALF_H = 0.74;
 
 interface GreenBoard3DProps {
   graph: CaseBoardGraph;
   isBoardActive: boolean;
   selectedNodeId: string | null;
+  expandedNodeId: string | null;
+  expandedCenterX?: number;
   selectedEdgeId: string | null;
   onSelectNode: (
     node: EvidenceNode,
     worldPos: [number, number, number]
   ) => void;
   onSelectEdge: (edge: EvidenceEdge) => void;
+  onCloseExpanded: () => void;
   onDraggingChange?: (dragging: boolean) => void;
 }
 
-export function pctToBoardXY(xPct: number, yPct: number): [number, number] {
-  const x = ((xPct - 50) / 50) * BOARD_HALF_W;
+export function pctToBoardXY(
+  xPct: number,
+  yPct: number,
+  halfW: number = BOARD_HALF_W
+): [number, number] {
+  const x = ((xPct - 50) / 50) * halfW;
   const y = ((50 - yPct) / 50) * BOARD_HALF_H;
   return [x, y];
 }
@@ -37,12 +45,10 @@ function getCardDimensions(
 ): [number, number] {
   const base: [number, number] =
     node.kind === "screenshot"
-      ? [0.66, 0.52]
-      : node.kind === "complaint" || node.kind === "upi" || node.kind === "notes"
-      ? [0.6, 0.42]
-      : node.kind === "risk"
-      ? [0.52, 0.4]
-      : [0.54, 0.37];
+      ? [0.58, 0.49]
+      : node.kind === "complaint" || node.kind === "upi" || node.kind === "risk"
+      ? [0.56, 0.45]
+      : [0.54, 0.43];
   return [base[0] * densityScale, base[1] * densityScale];
 }
 
@@ -105,13 +111,13 @@ function DynamicStringTube({
   });
 
   const geometry = useMemo(() => {
-    const p1 = new THREE.Vector3(start[0], start[1], start[2] + 0.018);
-    const p2 = new THREE.Vector3(end[0], end[1], end[2] + 0.018);
+    const p1 = new THREE.Vector3(start[0], start[1], start[2] + 0.008);
+    const p2 = new THREE.Vector3(end[0], end[1], end[2] + 0.008);
     const mid = p1.clone().add(p2).multiplyScalar(0.5);
-    mid.y -= 0.055;
-    mid.z += 0.02;
+    mid.y -= 0.025;
+    mid.z += 0.006;
     const curve = new THREE.CatmullRomCurve3([p1, mid, p2]);
-    return new THREE.TubeGeometry(curve, 16, highlighted ? 0.0055 : 0.0036, 6, false);
+    return new THREE.TubeGeometry(curve, 16, highlighted ? 0.005 : 0.0032, 6, false);
   }, [start, end, highlighted]);
 
   useEffect(() => {
@@ -159,11 +165,18 @@ export function GreenBoard3D({
   graph,
   isBoardActive,
   selectedNodeId,
+  expandedNodeId,
+  expandedCenterX = 0,
   selectedEdgeId,
   onSelectNode,
   onSelectEdge,
+  onCloseExpanded,
   onDraggingChange,
 }: GreenBoard3DProps) {
+  const boardHalfW = Math.max(
+    BOARD_HALF_W,
+    ((graph.boardWidthUnits ?? 3.6) - 0.24) / 2
+  );
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [positions, setPositions] = useState<Record<string, [number, number]>>(
     {}
@@ -178,14 +191,13 @@ export function GreenBoard3D({
   useEffect(() => {
     const initial: Record<string, [number, number]> = {};
     for (const n of graph.nodes) {
-      initial[n.id] = pctToBoardXY(n.xPct, n.yPct);
+      initial[n.id] = pctToBoardXY(n.xPct, n.yPct, boardHalfW);
     }
     setPositions(initial);
     setHoveredId(null);
-  }, [graph]);
+  }, [graph, boardHalfW]);
 
-  const densityScale =
-    graph.nodes.length <= 6 ? 1.1 : graph.nodes.length >= 10 ? 0.88 : 1.0;
+  const densityScale = 1.02;
 
   const connectedNodeIds = useMemo(() => {
     const set = new Set<string>();
@@ -211,8 +223,8 @@ export function GreenBoard3D({
 
     const localX = THREE.MathUtils.clamp(
       e.point.x - BOARD_ORIGIN[0],
-      -BOARD_HALF_W,
-      BOARD_HALF_W
+      -boardHalfW,
+      boardHalfW
     );
     const localY = THREE.MathUtils.clamp(
       e.point.y - BOARD_ORIGIN[1],
@@ -239,11 +251,38 @@ export function GreenBoard3D({
       onPointerUp={endDrag}
     >
       {isBoardActive && (
-        <mesh position={[0, 0, -0.005]} visible={false}>
-          <planeGeometry args={[3.5, 1.72]} />
+        <mesh
+          position={[0, 0, -0.005]}
+          visible={false}
+          onClick={(e) => {
+            if (expandedNodeId) {
+              e.stopPropagation();
+              onCloseExpanded();
+            }
+          }}
+        >
+          <planeGeometry args={[boardHalfW * 2 + 0.4, 1.78]} />
           <meshBasicMaterial />
         </mesh>
       )}
+
+      {/* Section Header Labels along top of expanded board */}
+      {isBoardActive &&
+        graph.sections?.map((sec) => {
+          const [sx] = pctToBoardXY(sec.xPct, 10, boardHalfW);
+          return (
+            <Html
+              key={sec.id}
+              transform
+              zIndexRange={[4, 0]}
+              position={[sx, BOARD_HALF_H + 0.08, 0.005]}
+              scale={0.045}
+              style={{ pointerEvents: "none", userSelect: "none" }}
+            >
+              <div className="board-section-pill">{sec.label}</div>
+            </Html>
+          );
+        })}
 
       {/* Dynamic 3D Red / Amber / Neutral Connecting Strings */}
       {graph.edges.map((edge) => {
@@ -288,129 +327,71 @@ export function GreenBoard3D({
         );
       })}
 
-      {/* Independent 3D Evidence Cards */}
+      {/* Independent 3D Expandable Evidence Papers */}
       {graph.nodes.map((node) => {
-        const [x, y] = positions[node.id] ?? pctToBoardXY(node.xPct, node.yPct);
-        const [w, h] = getCardDimensions(node, densityScale);
+        const [x, y] =
+          positions[node.id] ?? pctToBoardXY(node.xPct, node.yPct, boardHalfW);
+        const dims = getCardDimensions(node, densityScale);
         const isSelected = node.id === selectedNodeId;
+        const isExpanded = node.id === expandedNodeId;
         const isHovered = node.id === hoveredId;
         const isConnected = connectedNodeIds.has(node.id);
         const isDimmed =
           selectedNodeId !== null && !isSelected && !isConnected;
-        const zOffset = isSelected ? 0.045 : isHovered ? 0.022 : 0.008;
-        const rotZ = (node.rotationDeg * Math.PI) / 180;
 
         return (
-          <group
+          <ExpandableEvidencePaper
             key={node.id}
-            position={[x, y, zOffset]}
-            rotation={[0, 0, rotZ]}
-            onPointerDown={(e) => {
-              if (!isBoardActive) return;
-              e.stopPropagation();
+            node={node}
+            graph={graph}
+            positionXY={[x, y]}
+            dimensions={dims}
+            densityScale={densityScale}
+            isBoardActive={isBoardActive}
+            isSelected={isSelected}
+            isExpanded={isExpanded}
+            isHovered={isHovered}
+            isConnected={isConnected}
+            isDimmed={isDimmed}
+            expandedCenterX={expandedCenterX}
+            cardColor={getCardColor(node.kind)}
+            pinHex={getPinHex(node.pinColor)}
+            onHoverChange={(id) =>
+              setHoveredId((prev) => (id ? id : prev === node.id ? null : prev))
+            }
+            onStartDrag={(nodeId, clientX, clientY) => {
               dragRef.current = {
-                nodeId: node.id,
+                nodeId,
                 moved: false,
-                startClientX: e.clientX,
-                startClientY: e.clientY,
+                startClientX: clientX,
+                startClientY: clientY,
               };
               onDraggingChange?.(true);
             }}
-            onPointerUp={(e) => {
-              if (!isBoardActive) return;
+            onPointerUpCard={(clickedNode, localPos, e) => {
               const wasMoved = dragRef.current?.moved ?? false;
               endDrag();
               if (!wasMoved) {
                 e.stopPropagation();
-                onSelectNode(node, [
-                  BOARD_ORIGIN[0] + x,
-                  BOARD_ORIGIN[1] + y,
-                  BOARD_ORIGIN[2] + zOffset,
+                onSelectNode(clickedNode, [
+                  BOARD_ORIGIN[0] + localPos[0],
+                  BOARD_ORIGIN[1] + localPos[1],
+                  BOARD_ORIGIN[2] + localPos[2],
                 ]);
               }
             }}
-            onPointerOver={(e) => {
-              if (!isBoardActive) return;
-              e.stopPropagation();
-              setHoveredId(node.id);
-              document.body.style.cursor = "pointer";
+            onSelectNode={(nextNode) => {
+              const [bx, by] =
+                positions[nextNode.id] ??
+                pctToBoardXY(nextNode.xPct, nextNode.yPct, boardHalfW);
+              onSelectNode(nextNode, [
+                BOARD_ORIGIN[0] + bx,
+                BOARD_ORIGIN[1] + by,
+                BOARD_ORIGIN[2] + 0.008,
+              ]);
             }}
-            onPointerOut={() => {
-              setHoveredId((prev) => (prev === node.id ? null : prev));
-              document.body.style.cursor = "auto";
-            }}
-          >
-            {/* Paper / Card Mesh */}
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[w, h, 0.008]} />
-              <meshStandardMaterial
-                color={getCardColor(node.kind)}
-                emissive={
-                  isSelected
-                    ? "#f59e0b"
-                    : isHovered || isConnected
-                    ? "#fbbf24"
-                    : "#000000"
-                }
-                emissiveIntensity={
-                  isSelected ? 0.25 : isHovered ? 0.14 : isConnected ? 0.08 : 0
-                }
-                roughness={0.88}
-                transparent={isDimmed}
-                opacity={isDimmed ? 0.35 : 1}
-              />
-            </mesh>
-
-            {/* Colored 3D Drawing Pin */}
-            <mesh position={[0, h / 2 - 0.03, 0.012]} castShadow>
-              <sphereGeometry args={[0.017, 10, 10]} />
-              <meshStandardMaterial
-                color={getPinHex(node.pinColor)}
-                emissive={isSelected ? getPinHex(node.pinColor) : "#000000"}
-                emissiveIntensity={isSelected ? 0.75 : 0}
-                roughness={0.3}
-              />
-            </mesh>
-
-            {/* Crisp Printed Face */}
-            <Html
-              transform
-              zIndexRange={[5, 0]}
-              position={[0, 0, 0.006]}
-              scale={0.062 * densityScale}
-              style={{
-                pointerEvents: "none",
-                userSelect: "none",
-                opacity: isDimmed ? 0.38 : 1,
-              }}
-            >
-              <div className={`board-3d-card kind-${node.kind}`}>
-                <div className="b3d-head">
-                  <span className="b3d-title">{node.title}</span>
-                  {node.badgeText && (
-                    <span className="b3d-badge">{node.badgeText}</span>
-                  )}
-                </div>
-                <div className="b3d-sub">{node.subtitle}</div>
-                {node.imageUrl && (
-                  <img
-                    src={node.imageUrl}
-                    alt={node.title}
-                    className="b3d-img"
-                  />
-                )}
-                <div className="b3d-summary">{node.summary}</div>
-                <div className="b3d-fields">
-                  {node.fields.slice(0, 2).map((f) => (
-                    <div key={f.label} className="b3d-field-row">
-                      <span className="b3d-fk">{f.label}:</span>
-                      <span className="b3d-fv">{f.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </Html>
-          </group>
+            onCloseExpanded={onCloseExpanded}
+          />
         );
       })}
     </group>
