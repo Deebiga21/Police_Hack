@@ -16,7 +16,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import board_agent
 import capture as cap
+import exporter
 import notice_gen
+import tls_probe
 
 CONTRACT_VERSION = "1.0.0"
 
@@ -45,6 +47,18 @@ class AnalyzeUrlRequest(BaseModel):
     url: str = Field(min_length=4, max_length=2048)
     prior_indicators: list[dict[str, Any]] | None = None
     use_llm: bool = True
+
+
+class TlsRequest(BaseModel):
+    domain: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=443, ge=1, le=65535)
+
+
+class XlsxExportRequest(BaseModel):
+    file_path: str = Field(min_length=5, max_length=1000)
+    sheet_name: str = Field(default="KavalanReport", max_length=31)
+    headers: list[str]
+    rows: list[list[Any]]
 
 
 class IssuingOfficerInfo(BaseModel):
@@ -173,6 +187,20 @@ async def analyze_url_endpoint(body: AnalyzeUrlRequest):
             analysis, prior_indicators=body.prior_indicators, use_llm=body.use_llm
         )
         return {**board, "analysis": analysis}
+
+
+@app.post("/tls")
+async def tls_endpoint(body: TlsRequest):
+    try:
+        return await tls_probe.inspect_tls(body.domain, body.port)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/export/xlsx")
+def export_xlsx_endpoint(body: XlsxExportRequest):
+    out = exporter.write_xlsx(body.file_path, body.sheet_name, body.headers, body.rows)
+    return {"file_path": str(out), "row_count": len(body.rows)}
 
 
 def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:

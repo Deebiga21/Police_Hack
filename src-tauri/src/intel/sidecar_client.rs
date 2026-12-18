@@ -46,6 +46,38 @@ pub struct HealthResponse {
     pub template_loaded: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
+pub struct TlsInspectResponse {
+    pub domain: String,
+    pub ssl_issuer: Option<String>,
+    pub ssl_subject: Option<String>,
+    pub ssl_valid_from: Option<String>,
+    pub ssl_valid_to: Option<String>,
+    pub ssl_san: Vec<String>,
+    pub verified: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct TlsInspectRequest<'a> {
+    domain: &'a str,
+    port: u16,
+}
+
+#[derive(Debug, Serialize)]
+struct XlsxExportRequest<'a> {
+    file_path: &'a str,
+    sheet_name: &'a str,
+    headers: &'a [&'a str],
+    rows: &'a [Vec<serde_json::Value>],
+}
+
+#[derive(Debug, Deserialize)]
+struct XlsxExportResponse {
+    pub file_path: String,
+}
+
 pub fn check_major_version(remote_version: &str) -> Result<()> {
     let local_major = CONTRACT_VERSION.split('.').next().unwrap_or("1");
     let remote_major = remote_version.split('.').next().unwrap_or("");
@@ -151,6 +183,62 @@ impl SidecarClient {
         let parsed: NoticeContractResponse = resp
             .json()
             .map_err(|e| KavalanError::Sidecar(format!("sidecar /notice parse error: {e}")))?;
+        Ok(parsed.file_path)
+    }
+
+    #[allow(dead_code)]
+    pub fn inspect_tls(&self, domain: &str, port: u16) -> Result<TlsInspectResponse> {
+        self.verify_handshake()?;
+        let req = TlsInspectRequest { domain, port };
+        let resp = self
+            .with_token(self.http.post(format!("{SIDECAR_URL}/tls")))
+            .json(&req)
+            .send()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar unreachable for /tls: {e}")))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar /tls failed ({status}): {body}"
+            )));
+        }
+        resp.json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar /tls parse error: {e}")))
+    }
+
+    pub fn export_xlsx(
+        &self,
+        file_path: &str,
+        sheet_name: &str,
+        headers: &[&str],
+        rows: &[Vec<serde_json::Value>],
+    ) -> Result<String> {
+        self.verify_handshake()?;
+        let req = XlsxExportRequest {
+            file_path,
+            sheet_name,
+            headers,
+            rows,
+        };
+        let resp = self
+            .with_token(self.http.post(format!("{SIDECAR_URL}/export/xlsx")))
+            .json(&req)
+            .send()
+            .map_err(|e| {
+                KavalanError::Sidecar(format!("sidecar unreachable for /export/xlsx: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar /export/xlsx failed ({status}): {body}"
+            )));
+        }
+        let parsed: XlsxExportResponse = resp
+            .json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar /export/xlsx parse error: {e}")))?;
         Ok(parsed.file_path)
     }
 }

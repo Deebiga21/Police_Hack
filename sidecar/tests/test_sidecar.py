@@ -212,3 +212,35 @@ def test_capture_endpoint_contract_shape():
     assert set(data.keys()) == {"capture", "payment_intel", "visible_text_excerpt"}
     assert data["capture"]["status"] == "Success"
     assert data["payment_intel"]["upi_ids"] == ["scam@upi"]
+
+
+def test_export_xlsx_creates_valid_ooxml_workbook(tmp_path: Path):
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    out_file = tmp_path / "report.xlsx"
+    headers = ["Complaint ID", "URL", "Risk Level", "Red-Flag %"]
+    rows = [["TN-NCRP-2026-0001", "http://phish.test", "High", 75.0]]
+    resp = client.post(
+        "/export/xlsx",
+        json={
+            "file_path": str(out_file),
+            "sheet_name": "KavalanReport",
+            "headers": headers,
+            "rows": rows,
+        },
+    )
+    assert resp.status_code == 200
+    assert out_file.is_file()
+    with zipfile.ZipFile(out_file, "r") as zf:
+        assert "xl/workbook.xml" in zf.namelist()
+        assert "xl/worksheets/sheet1.xml" in zf.namelist()
+        xml_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        text_nodes = [el.text for el in xml_root.iter() if el.text]
+        assert "Complaint ID" in text_nodes
+        assert "TN-NCRP-2026-0001" in text_nodes
+
+
+def test_tls_endpoint_rejects_loopback():
+    resp = client.post("/tls", json={"domain": "127.0.0.1", "port": 443})
+    assert resp.status_code == 422
