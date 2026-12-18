@@ -50,6 +50,9 @@ pub enum KavalanError {
     #[error("contract drift: {0}")]
     ContractDrift(String),
 
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+
     #[error("internal: {0}")]
     Internal(String),
 }

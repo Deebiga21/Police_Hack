@@ -159,6 +159,8 @@ fn case_from_text(text: &str, complaint_id: &str) -> CaseRecord {
         intel_status: crate::contracts::case_record::IntelStatus::New,
         blacklist_status: crate::contracts::case_record::BlacklistStatus::Unknown,
         blacklist_source: None,
+        blacklist_intel: Default::default(),
+        complaint_summary: Some(text.chars().take(2000).collect()),
         capture: Capture::default(),
         domain_intel: DomainIntel::default(),
         payment_intel: PaymentIntel::default(),

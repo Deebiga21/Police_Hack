@@ -116,6 +116,41 @@ export const MOCK_CASES: CaseRecord[] = [
       visible_text_excerpt:
         "Your electricity connection will be disconnected tonight at 9:30 PM unless consumer fee of Rs. 2,450 is settled immediately via UPI.",
       captured_at: "2026-12-14T08:15:00Z",
+      intelligence_source:
+        "Playwright Passive Collector (sidecar/capture.py); Local DNS Resolver; WHOIS/RDAP; TLS Probe; Local Threat Feeds",
+      qr_image_sha256:
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      html_metadata: {
+        lang: "en-IN",
+        meta_description: "Settle overdue electricity consumer bill immediately",
+        generator: "Static Landing Builder 1.4",
+        canonical_url: "https://tn-ebill-quickpay.test/checkout/upi",
+        external_script_domains: ["cdn-pay.invalid"],
+        form_actions: ["/checkout/confirm"],
+      },
+      file_hashes: [
+        {
+          file_kind: "screenshot",
+          file_path: "evidence/case-001/page.png",
+          sha256:
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          size_bytes: 48210,
+        },
+        {
+          file_kind: "qr_image",
+          file_path: "evidence/case-001/qr.png",
+          sha256:
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          size_bytes: 4120,
+        },
+        {
+          file_kind: "capture_record",
+          file_path: "evidence/case-001/record.json",
+          sha256:
+            "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+          size_bytes: 3180,
+        },
+      ],
     },
     domain_intel: {
       registrar: "Example Registrar Pvt Ltd",

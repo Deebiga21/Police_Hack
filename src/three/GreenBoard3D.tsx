@@ -68,8 +68,8 @@ export function GreenBoard3D({ activeCase, isBoardView }: GreenBoard3DProps) {
     const gradCamUrl = getGradCamPreviewUrl(activeCase);
     const firstRelated = activeCase.related_domains[0];
     const secondRelated = activeCase.related_domains[1];
-    const sharedIp = activeCase.domain_intel.resolved_ips[0] ?? "198.51.100.42";
-    const upi = activeCase.payment_intel.upi_ids[0] ?? "N/A";
+    const sharedIp = activeCase.domain_intel.resolved_ips[0] ?? "Not available";
+    const upi = activeCase.payment_intel.upi_ids[0] ?? "Not available";
 
     const boardNodes: PinNode[] = [
       {
@@ -140,8 +140,10 @@ export function GreenBoard3D({ activeCase, isBoardView }: GreenBoard3DProps) {
         title: secondRelated ? "RE-DIRECT CHAIN" : "DOMAIN AGE",
         subtitle: secondRelated
           ? secondRelated.domain
-          : `${activeCase.domain_intel.domain_age_days ?? "?"} days old`,
-        tooltip: `INFRASTRUCTURE: ${activeCase.domain_intel.hosting_org ?? "Unknown Host"} (${activeCase.domain_intel.asn ?? "ASN"})`,
+          : activeCase.domain_intel.domain_age_days != null
+          ? `${activeCase.domain_intel.domain_age_days} days old`
+          : "Not available",
+        tooltip: `INFRASTRUCTURE: ${activeCase.domain_intel.hosting_org ?? "Not available"} (${activeCase.domain_intel.asn ?? "Not available"})`,
       },
       {
         id: "tag-payment",
@@ -159,9 +161,9 @@ export function GreenBoard3D({ activeCase, isBoardView }: GreenBoard3DProps) {
         pos: [2.65, -0.88, 0.02],
         rotZ: -0.07,
         pinColor: "#38bdf8",
-        title: activeCase.domain_intel.asn ?? "ASN INTEL",
+        title: activeCase.domain_intel.asn ?? "ASN: Not available",
         subtitle: sharedIp,
-        tooltip: `SSL: ${activeCase.domain_intel.ssl_issuer ?? "None"}`,
+        tooltip: `SSL: ${activeCase.domain_intel.ssl_issuer ?? "Not available"}`,
       },
     ];
 
