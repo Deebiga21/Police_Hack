@@ -6,8 +6,12 @@
 
 ---
 
-## 1. One-Command Launch
+## 1. One-Command / Zero-Terminal Launch
 
+**Option A — Standalone Desktop App (Recommended):**
+Double-click `src-tauri\target\release\kavalan.exe`. Kavalan automatically checks `127.0.0.1:11434` (starting its bundled `ollama.exe serve` silently if needed) and `127.0.0.1:8765` (starting the Python sidecar with a per-session `KAVALAN_SIDECAR_TOKEN` silently if needed), and cleanly stops any child processes it spawned on exit. Use the **"AI: ..."** button in the top bar to open the **Local AI Models** manager and download `qwen3:8b` (auto-creates `qwen3:8b-8k`), `qwen3:4b`, or `phi4-mini` with a live progress bar.
+
+**Option B — PowerShell Launcher (Dev / Diagnostics):**
 From the repository root (`Y:\programs folder\TN Police hack\main`):
 
 ```powershell

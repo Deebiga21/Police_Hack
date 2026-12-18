@@ -205,3 +205,25 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 - `cargo check` (`src-tauri/`): **PASS** (0 errors, **0 warnings**)
 - `cargo test` (`src-tauri/`): **14 passed, 0 failed**
 - `npm run tauri build -- --no-bundle`: **PASS** (`src-tauri\target\release\kavalan.exe`, `9,726,976` bytes)
+
+---
+
+## 9. Phase 8 — Level 2 Standalone App: Bundled Ollama + In-App Model Downloader
+
+### Changes Implemented
+1. **Tauri v2 `externalBin` & Staging (`src-tauri/tauri.conf.json`, `scripts/stage_ollama_sidecar.ps1`, `.gitignore`):**
+   - Configured `bundle.externalBin: ["binaries/ollama"]` and staged `src-tauri/binaries/ollama-x86_64-pc-windows-msvc.exe` (41,268,104 bytes).
+   - Added `src-tauri/binaries/` to `.gitignore` so binaries are never committed.
+2. **Silent Rust Process Supervision (`src-tauri/src/supervisor.rs`, `src-tauri/src/lib.rs`):**
+   - On startup, background setup checks `GET http://127.0.0.1:11434/api/tags` and `GET http://127.0.0.1:8765/health` (~1.5s timeout).
+   - If unreachable, silently spawns bundled `ollama.exe serve` and `sidecar\.venv\Scripts\python.exe -m uvicorn main:app` (`CREATE_NO_WINDOW`) with a shared `KAVALAN_SIDECAR_TOKEN`.
+   - On `RunEvent::ExitRequested` / `RunEvent::Exit`, cleanly terminates only the child processes Kavalan spawned.
+3. **In-App Model Downloader (`src-tauri/src/commands/ollama_models.rs`, `src/components/LocalModelsModal.tsx`, `src/components/TopBar.tsx`):**
+   - Added `list_ollama_models`, `pull_ollama_model` (NDJSON streaming over `POST /api/pull` emitting `ollama-pull-progress`), and `create_kavalan_qwen_alias` (`POST /api/create` for `qwen3:8b-8k` with `num_ctx: 8192`).
+   - Added `"AI: ..."` status pill in `TopBar` and `LocalModelsModal` with one-click download buttons (`qwen3:8b`, `qwen3:4b`, `phi4-mini`), live progress bar, and installed models list.
+
+### Verification Results (Phase 8)
+- `sidecar\.venv\Scripts\python.exe -m pytest -v sidecar/tests/test_sidecar.py`: **7 passed, 0 failed**
+- `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
+- `cargo check` (`src-tauri/`): **PASS** (0 errors, 0 warnings)
+- `cargo test` (`src-tauri/`): **14 passed, 0 failed**

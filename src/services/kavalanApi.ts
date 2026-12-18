@@ -332,3 +332,53 @@ export async function askNotepadAgent(
     }
   );
 }
+
+export interface OllamaModelInfo {
+  name: string;
+  size: number;
+  modified_at?: string | null;
+}
+
+export interface OllamaModelsStatus {
+  ollama_up: boolean;
+  models: OllamaModelInfo[];
+  has_qwen_8k: boolean;
+  has_qwen_base: boolean;
+}
+
+export interface OllamaPullProgress {
+  model: string;
+  status: string;
+  total: number;
+  completed: number;
+  percent: number;
+  done: boolean;
+  error?: string | null;
+}
+
+export async function listOllamaModels(): Promise<OllamaModelsStatus> {
+  return callTauriWithFallback<OllamaModelsStatus>(
+    "list_ollama_models",
+    {},
+    () => ({
+      ollama_up: false,
+      models: [],
+      has_qwen_8k: false,
+      has_qwen_base: false,
+    })
+  );
+}
+
+export async function pullOllamaModel(model: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Model download requires Tauri desktop runtime.");
+  }
+  await invoke<void>("pull_ollama_model", { model });
+}
+
+export async function createKavalanQwenAlias(): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Creating model alias requires Tauri desktop runtime.");
+  }
+  return invoke<string>("create_kavalan_qwen_alias", {});
+}

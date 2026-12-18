@@ -1,5 +1,6 @@
 import {
   Clock,
+  Cpu,
   Download,
   LayoutGrid,
   Network,
@@ -7,6 +8,8 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { CaseRecord } from "../types/kavalan";
+import type { OllamaModelsStatus } from "../services/kavalanApi";
+import { getOllamaBadgeText } from "./LocalModelsModal";
 
 export type HudPanelTab =
   | "table"
@@ -19,6 +22,9 @@ interface TopBarProps {
   activeCase: CaseRecord | null;
   activeTab: HudPanelTab;
   isMockBackend: boolean;
+  ollamaStatus: OllamaModelsStatus | null;
+  ollamaChecking: boolean;
+  onOpenModels: () => void;
   onSelectTab: (tab: HudPanelTab) => void;
 }
 
@@ -34,8 +40,12 @@ export function TopBar({
   activeCase,
   activeTab,
   isMockBackend,
+  ollamaStatus,
+  ollamaChecking,
+  onOpenModels,
   onSelectTab,
 }: TopBarProps) {
+  const aiBadge = getOllamaBadgeText(ollamaStatus, ollamaChecking);
   return (
     <header className="top-glass-bar">
       <div className="top-bar-left">
@@ -65,6 +75,15 @@ export function TopBar({
         <span className="ipc-pill">
           {isMockBackend ? "Offline Mock IPC" : "Tauri Live IPC"}
         </span>
+        <button
+          type="button"
+          className="view-pill-btn"
+          onClick={onOpenModels}
+          title="Manage Local Ollama AI Models"
+        >
+          <Cpu size={13} />
+          AI: {aiBadge.text}
+        </button>
       </div>
 
       <nav className="top-bar-nav" aria-label="Workspace Views">

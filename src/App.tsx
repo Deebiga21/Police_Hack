@@ -12,10 +12,13 @@ import {
   ingestNcrpFile,
   isUsingMockBackend,
   listCases,
+  listOllamaModels,
   updateScoringWeights,
   verifyCase,
+  type OllamaModelsStatus,
   type VerifyCaseHitlOptions,
 } from "./services/kavalanApi";
+import { LocalModelsModal } from "./components/LocalModelsModal";
 import { InvestigationScene } from "./three/InvestigationScene";
 import type { RoomViewpoint } from "./types/investigationRoom";
 import { TopBar, type HudPanelTab } from "./components/TopBar";
@@ -36,6 +39,19 @@ export function App() {
   const [activeTab, setActiveTab] = useState<HudPanelTab>("table");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
+  const [ollamaStatus, setOllamaStatus] = useState<OllamaModelsStatus | null>(null);
+  const [ollamaChecking, setOllamaChecking] = useState<boolean>(true);
+  const [modelsOpen, setModelsOpen] = useState<boolean>(false);
+
+  const refreshOllama = async () => {
+    setOllamaChecking(true);
+    try {
+      const s = await listOllamaModels();
+      setOllamaStatus(s);
+    } finally {
+      setOllamaChecking(false);
+    }
+  };
 
   useEffect(() => {
     void listCases().then((loaded) => {
@@ -45,6 +61,11 @@ export function App() {
       }
       setMockMode(isUsingMockBackend());
     });
+    void refreshOllama();
+    const timer = setTimeout(() => {
+      void refreshOllama();
+    }, 2500);
+    return () => clearTimeout(timer);
   }, []);
 
   const filteredCases = useMemo(() => {
@@ -137,7 +158,18 @@ export function App() {
         activeCase={activeCase}
         activeTab={activeTab}
         isMockBackend={mockMode}
+        ollamaStatus={ollamaStatus}
+        ollamaChecking={ollamaChecking}
+        onOpenModels={() => setModelsOpen(true)}
         onSelectTab={handleSelectTab}
+      />
+
+      <LocalModelsModal
+        isOpen={modelsOpen}
+        status={ollamaStatus}
+        checking={ollamaChecking}
+        onRefresh={refreshOllama}
+        onClose={() => setModelsOpen(false)}
       />
 
       {/* Left Dock: Case Ingestion & Queue */}

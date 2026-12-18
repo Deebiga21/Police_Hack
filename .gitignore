@@ -44,3 +44,4 @@ notices/
 scripts/data/raw/
 data/raw/
 *.pid
+src-tauri/binaries/

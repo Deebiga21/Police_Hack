@@ -6,8 +6,10 @@ mod ingest;
 mod intel;
 mod ollama;
 mod risk;
+mod supervisor;
 
 use commands::ingest::AppState;
+use tauri::Manager;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -15,11 +17,21 @@ fn greet(name: &str) -> String {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(supervisor::ManagedProcesses::default())
         .manage(AppState {
             ollama: ollama::client::OllamaClient::default(),
             sidecar: intel::sidecar_client::SidecarClient::default(),
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let procs = handle.state::<supervisor::ManagedProcesses>();
+                supervisor::ensure_ollama_running(&procs);
+                supervisor::ensure_sidecar_running(&procs);
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -31,7 +43,20 @@ pub fn run() {
             commands::generate_notice::generate_notice,
             commands::export_report::export_cases_report,
             commands::ask_notepad::ask_notepad_agent,
+            commands::ollama_models::list_ollama_models,
+            commands::ollama_models::pull_ollama_model,
+            commands::ollama_models::create_kavalan_qwen_alias,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Kavalan application");
+        .build(tauri::generate_context!())
+        .expect("error while building Kavalan application");
+
+    app.run(|app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            let procs = app_handle.state::<supervisor::ManagedProcesses>();
+            supervisor::terminate_children(&procs);
+        }
+    });
 }
