@@ -102,17 +102,49 @@ fn parse_authority(authority: &str) -> Result<(String, Option<u16>)> {
         return Ok((host, Some(port)));
     }
 
-    if let Some((host, port_str)) = authority.rsplit_once(':') {
+    let (host, port) = if let Some((host_raw, port_str)) = authority.rsplit_once(':') {
         if port_str.is_empty() {
             return Err(KavalanError::InvalidInput("Empty URL port".into()));
         }
         let port: u16 = port_str
             .parse()
             .map_err(|_| KavalanError::InvalidInput("Invalid URL port".into()))?;
-        Ok((host.to_ascii_lowercase(), Some(port)))
+        (host_raw.to_ascii_lowercase(), Some(port))
     } else {
-        Ok((authority.to_ascii_lowercase(), None))
+        (authority.to_ascii_lowercase(), None)
+    };
+
+    if host.parse::<Ipv4Addr>().is_err()
+        && !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return Err(KavalanError::InvalidInput(
+            "URL host contains disallowed characters".into(),
+        ));
     }
+
+    Ok((host, port))
+}
+
+/// Returns true iff `domain` is a syntactically valid ASCII DNS hostname (non-IP, safe for WHOIS/RDAP).
+pub fn is_valid_dns_domain(domain: &str) -> bool {
+    let h = domain.trim().trim_end_matches('.');
+    if h.is_empty() || h.len() > 253 || !h.contains('.') {
+        return false;
+    }
+    if h.parse::<IpAddr>().is_ok() {
+        return false;
+    }
+    h.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 /// Returns true if an IP address is loopback, private, link-local, CGNAT, unspecified, or reserved.

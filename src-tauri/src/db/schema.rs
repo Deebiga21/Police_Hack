@@ -81,11 +81,22 @@ pub fn init(conn: &Connection) -> Result<()> {
             FOREIGN KEY (case_id) REFERENCES cases(id)
         );
 
+        CREATE TABLE IF NOT EXISTS notices (
+            id TEXT PRIMARY KEY,
+            case_id TEXT NOT NULL,
+            format TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            issued_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (case_id) REFERENCES cases(id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_cases_domain ON cases(domain);
         CREATE INDEX IF NOT EXISTS idx_cases_complaint_id ON cases(complaint_id);
         CREATE INDEX IF NOT EXISTS idx_domain_snapshots_domain ON domain_snapshots(domain);
         CREATE INDEX IF NOT EXISTS idx_audit_log_case_id ON audit_log(case_id);
         CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
+        CREATE INDEX IF NOT EXISTS idx_notices_case_id ON notices(case_id);
 
         -- Triggers for immutability and HITL enforcement
         CREATE TRIGGER IF NOT EXISTS notices_require_confirmed
@@ -96,11 +107,39 @@ pub fn init(conn: &Connection) -> Result<()> {
             SELECT RAISE(ABORT, 'H1: notice requires CONFIRMED verification');
         END;
 
+        CREATE TRIGGER IF NOT EXISTS notices_table_require_confirmed
+        BEFORE INSERT ON notices
+        FOR EACH ROW
+        WHEN (SELECT json_extract(verification, '$.status') FROM cases WHERE id = NEW.case_id) IS NOT 'Confirmed'
+        BEGIN
+            SELECT RAISE(ABORT, 'H1: notice requires CONFIRMED case verification');
+        END;
+
         CREATE TRIGGER IF NOT exists audit_append_only
         BEFORE DELETE ON audit_log
         FOR EACH ROW
         BEGIN
             SELECT RAISE(ABORT, 'H9: audit log is append-only');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS audit_no_update
+        BEFORE UPDATE ON audit_log
+        FOR EACH ROW
+        BEGIN
+            SELECT RAISE(ABORT, 'H9: audit log is append-only (updates prohibited)');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS evidence_immutable_on_cases
+        BEFORE UPDATE ON cases
+        FOR EACH ROW
+        WHEN json_extract(OLD.capture, '$.screenshot_sha256') IS NOT NULL
+         AND json_extract(OLD.capture, '$.screenshot_sha256') != ''
+         AND (
+             json_extract(NEW.capture, '$.screenshot_sha256') IS NOT json_extract(OLD.capture, '$.screenshot_sha256')
+             OR json_extract(NEW.capture, '$.screenshot_path') IS NOT json_extract(OLD.capture, '$.screenshot_path')
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'P14: captured evidence and SHA-256 are immutable');
         END;
 
         CREATE TRIGGER IF NOT exists cases_updated_at
@@ -112,4 +151,43 @@ pub fn init(conn: &Connection) -> Result<()> {
         "#,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::case_record::CaseRecord;
+    use crate::db::cases::insert_case;
+
+    #[test]
+    fn sqlite_triggers_enforce_audit_immutability_evidence_immutability_and_h1_notices() {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+
+        let mut c = CaseRecord::default();
+        c.id = "case-trig-1".into();
+        c.complaint_id = "TN-NCRP-2026-88888".into();
+        c.domain = "trig.test".into();
+        c.capture.screenshot_sha256 = Some("a".repeat(64));
+        c.capture.screenshot_path = Some("shot.png".into());
+        insert_case(&conn, &c).unwrap();
+
+        // H9: UPDATE on audit_log must abort
+        let upd_audit = conn.execute("UPDATE audit_log SET payload = 'tampered'", []);
+        assert!(upd_audit.is_err());
+
+        // P14: mutating capture.screenshot_sha256 on cases must abort
+        let tamper_ev = conn.execute(
+            "UPDATE cases SET capture = json_set(capture, '$.screenshot_sha256', 'deadbeef') WHERE id = 'case-trig-1'",
+            [],
+        );
+        assert!(tamper_ev.is_err());
+
+        // H1: inserting notice for Pending case must abort
+        let bad_notice = conn.execute(
+            "INSERT INTO notices (id, case_id, format, file_path, issued_by) VALUES ('n1', 'case-trig-1', 'docx', 'a.docx', 'DIG')",
+            [],
+        );
+        assert!(bad_notice.is_err());
+    }
 }

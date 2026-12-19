@@ -217,6 +217,33 @@ def _is_ip_allowed(ip_str: str) -> bool:
     return ip.is_global
 
 
+def resolve_pinned_public_ip(host: str) -> str | None:
+    """Resolve `host` once and verify all IPs are public; return pinned IP or None on NXDOMAIN."""
+    if not host:
+        return None
+    clean = host.split("%")[0].strip().rstrip(".")
+    if not clean:
+        return None
+    try:
+        ip = ipaddress.ip_address(clean)
+        if _is_ip_allowed(str(ip)):
+            return str(ip)
+        raise ValueError("Private, loopback and reserved addresses are refused")
+    except ValueError as e:
+        if "refused" in str(e):
+            raise
+    try:
+        infos = socket.getaddrinfo(clean, None, type=socket.SOCK_STREAM)
+    except UnicodeError as e:
+        raise ValueError("Invalid hostname") from e
+    except socket.gaierror:
+        return None
+    ips = list(dict.fromkeys(i[4][0] for i in infos if i[4]))
+    if not ips or not all(_is_ip_allowed(ip) for ip in ips):
+        raise ValueError("Private, loopback and reserved addresses are refused")
+    return ips[0]
+
+
 def is_public(host: str) -> bool:
     """SSRF Guard (P8): True iff all resolved IPs are public (or loopback when test env flag is set)."""
     if not host:
@@ -228,8 +255,10 @@ def is_public(host: str) -> bool:
         pass
     try:
         infos = socket.getaddrinfo(host, None)
-    except (socket.gaierror, UnicodeError):
-        return True  # Unresolvable hosts fail cleanly in Chromium with DNS Failure
+    except UnicodeError:
+        return False
+    except socket.gaierror:
+        return True  # Unresolvable hosts fail cleanly in Chromium; post-connect server_addr() still enforces P8
     return all(_is_ip_allowed(i[4][0]) for i in infos)
 
 
@@ -407,8 +436,8 @@ async def capture(url: str) -> dict:
     norm = normalize_url(url)
     target_url = norm["normalized_url"]
     parts = urlsplit(target_url)
-    if not await asyncio.to_thread(is_public, parts.hostname or ""):
-        raise ValueError("Private, loopback and reserved addresses are refused")
+    host_for_pin = (parts.hostname or "").strip().rstrip(".")
+    pinned_ip = await asyncio.to_thread(resolve_pinned_public_ip, host_for_pin)
 
     cid = uuid.uuid4().hex
     folder = DATA_DIR / "captures" / cid
@@ -468,8 +497,15 @@ async def capture(url: str) -> dict:
             return await route.abort()
         await route.continue_()
 
+    launch_args: list[str] = []
+    if pinned_ip is not None and host_for_pin:
+        try:
+            ipaddress.ip_address(host_for_pin)
+        except ValueError:
+            launch_args.append(f"--host-resolver-rules=MAP {host_for_pin} {pinned_ip}")
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        browser = await p.chromium.launch(headless=True, args=launch_args)
         try:
             ctx = await browser.new_context(
                 accept_downloads=False,
@@ -498,6 +534,7 @@ async def capture(url: str) -> dict:
             page.on("dialog", on_dialog)
             page.on("download", on_download)
             last: dict = {}
+            observed_responses: list = []
 
             def on_request(req):
                 hosts.add(urlsplit(req.url).hostname or "")
@@ -505,6 +542,7 @@ async def capture(url: str) -> dict:
                     chain.append(req.url)
 
             def on_response(res):
+                observed_responses.append(res)
                 if res.request.is_navigation_request() and res.frame == page.main_frame:
                     last["res"] = res
 
@@ -535,6 +573,16 @@ async def capture(url: str) -> dict:
                     private_hit.append(hop)
             if private_hit:
                 raise ValueError("Redirected to a private address; capture discarded")
+
+            # Post-connect DNS rebinding guard: verify actual connected peer IP on every response
+            for resp_item in observed_responses:
+                try:
+                    peer = await resp_item.server_addr()
+                except Exception:
+                    peer = None
+                peer_ip = (peer or {}).get("ipAddress")
+                if peer_ip and not _is_ip_allowed(peer_ip):
+                    raise ValueError("DNS rebinding / non-public peer IP detected; capture discarded")
 
             res = last.get("res")
             if res:

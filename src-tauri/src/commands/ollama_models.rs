@@ -7,6 +7,30 @@ use tauri::Emitter;
 
 const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
 
+pub const ALLOWED_OLLAMA_MODELS: &[&str] = &[
+    "qwen3:8b",
+    "qwen3:8b:latest",
+    "qwen3:8b-8k",
+    "qwen3:4b",
+    "qwen3:4b:latest",
+    "phi4-mini",
+    "phi4-mini:latest",
+    "gemma4:e4b",
+];
+
+pub fn validate_allowed_model(model: &str) -> Result<String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err(KavalanError::InvalidInput("model name cannot be empty".into()));
+    }
+    if !ALLOWED_OLLAMA_MODELS.contains(&trimmed) {
+        return Err(KavalanError::InvalidInput(format!(
+            "model '{trimmed}' is not in the approved Kavalan model allowlist"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OllamaModelInfo {
     pub name: String,
@@ -128,10 +152,7 @@ pub async fn create_kavalan_qwen_alias() -> Result<String> {
 
 #[tauri::command]
 pub async fn pull_ollama_model(model: String, window: tauri::Window) -> Result<()> {
-    let model_name = model.trim().to_string();
-    if model_name.is_empty() {
-        return Err(KavalanError::InvalidInput("model name cannot be empty".into()));
-    }
+    let model_name = validate_allowed_model(&model)?;
 
     tokio::task::spawn_blocking(move || -> Result<()> {
         let client = Client::builder()
@@ -232,4 +253,18 @@ pub async fn pull_ollama_model(model: String, window: tauri::Window) -> Result<(
     })
     .await
     .map_err(|e| KavalanError::Internal(format!("join error: {e}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unapproved_or_remote_registry_models() {
+        assert!(validate_allowed_model("qwen3:8b").is_ok());
+        assert!(validate_allowed_model("phi4-mini").is_ok());
+        assert!(validate_allowed_model("").is_err());
+        assert!(validate_allowed_model("evil.io/backdoor:latest").is_err());
+        assert!(validate_allowed_model("http://127.0.0.1/model").is_err());
+    }
 }

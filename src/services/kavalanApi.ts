@@ -60,32 +60,45 @@ export async function getCaseDetail(caseId: string): Promise<CaseRecord> {
   );
 }
 
+function mockIngestRecord(filePathOrName: string): CaseRecord[] {
+  const nextNum = 44160 + mockStore.length;
+  const fileName = filePathOrName.split(/[/\\]/).pop() || "ncrp_export.csv";
+  const newCase: CaseRecord = {
+    ...structuredClone(MOCK_CASES[0]),
+    id: `case-00${mockStore.length + 1}`,
+    complaint_id: `TN-NCRP-2026-${nextNum}`,
+    raw_url: `https://ingested-${nextNum}.test/login`,
+    final_url: `https://ingested-${nextNum}.test/login`,
+    domain: `ingested-${nextNum}.test`,
+    intel_status: "New",
+    blacklist_status: "Reported",
+    verification: {
+      status: "Pending",
+      verified_category: null,
+      reviewer_remarks: `Ingested from ${fileName} (mock IPC)`,
+      action_recommended: "Verify",
+    },
+  };
+  mockStore = [newCase, ...mockStore];
+  return structuredClone(mockStore);
+}
+
 export async function ingestNcrpFile(filePath: string): Promise<CaseRecord[]> {
   return callTauriWithFallback<CaseRecord[]>(
     "ingest_ncrp_file",
     { file_path: filePath },
-    () => {
-      const nextNum = 44160 + mockStore.length;
-      const fileName = filePath.split(/[/\\]/).pop() || "ncrp_export.csv";
-      const newCase: CaseRecord = {
-        ...structuredClone(MOCK_CASES[0]),
-        id: `case-00${mockStore.length + 1}`,
-        complaint_id: `TN-NCRP-2026-${nextNum}`,
-        raw_url: `https://ingested-${nextNum}.test/login`,
-        final_url: `https://ingested-${nextNum}.test/login`,
-        domain: `ingested-${nextNum}.test`,
-        intel_status: "New",
-        blacklist_status: "Reported",
-        verification: {
-          status: "Pending",
-          verified_category: null,
-          reviewer_remarks: `Ingested from ${fileName} (mock IPC)`,
-          action_recommended: "Verify",
-        },
-      };
-      mockStore = [newCase, ...mockStore];
-      return structuredClone(mockStore);
-    }
+    () => mockIngestRecord(filePath)
+  );
+}
+
+export async function ingestNcrpUpload(
+  fileName: string,
+  fileBytes: number[]
+): Promise<CaseRecord[]> {
+  return callTauriWithFallback<CaseRecord[]>(
+    "ingest_ncrp_bytes",
+    { file_name: fileName, file_bytes: fileBytes },
+    () => mockIngestRecord(fileName)
   );
 }
 

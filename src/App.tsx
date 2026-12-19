@@ -10,6 +10,7 @@ import {
   exportCasesReport,
   generateNotice,
   ingestNcrpFile,
+  ingestNcrpUpload,
   isUsingMockBackend,
   listCases,
   listOllamaModels,
@@ -106,8 +107,10 @@ export function App() {
     }
   };
 
-  const handleIngest = async (filePath: string) => {
-    const updated = await ingestNcrpFile(filePath);
+  const handleIngest = async (filePathOrName: string, fileBytes?: number[]) => {
+    const updated = fileBytes
+      ? await ingestNcrpUpload(filePathOrName, fileBytes)
+      : await ingestNcrpFile(filePathOrName);
     setCases(updated);
     if (updated.length > 0) {
       setActiveCaseId(updated[0].id);

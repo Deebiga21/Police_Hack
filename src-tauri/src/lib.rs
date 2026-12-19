@@ -39,6 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::ingest::ingest_ncrp_file,
+            commands::ingest::ingest_ncrp_bytes,
             commands::list_cases::list_cases,
             commands::get_case::get_case_detail,
             commands::verify_case::verify_case,

@@ -166,33 +166,41 @@ impl From<&CaseRecord> for CaseExportRow {
     }
 }
 
+pub fn sanitize_spreadsheet_cell(val: &str) -> String {
+    if val.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{val}")
+    } else {
+        val.to_string()
+    }
+}
+
 impl CaseExportRow {
     pub fn to_json_cells(&self) -> Vec<serde_json::Value> {
         vec![
-            json!(self.complaint_id),
-            json!(self.url),
-            json!(self.final_url),
-            json!(self.domain),
-            json!(self.website_type),
-            json!(self.fraud_type),
-            json!(self.blacklist_status),
-            json!(self.blacklist_source),
-            json!(self.domain_age),
-            json!(self.hosting_ip),
-            json!(self.payment_mode),
-            json!(self.gateway),
-            json!(self.anonymous_transfer),
-            json!(self.suspicious_payment),
-            json!(self.payment_red_flags),
-            json!(self.website_red_flags),
+            json!(sanitize_spreadsheet_cell(&self.complaint_id)),
+            json!(sanitize_spreadsheet_cell(&self.url)),
+            json!(sanitize_spreadsheet_cell(&self.final_url)),
+            json!(sanitize_spreadsheet_cell(&self.domain)),
+            json!(sanitize_spreadsheet_cell(&self.website_type)),
+            json!(sanitize_spreadsheet_cell(&self.fraud_type)),
+            json!(sanitize_spreadsheet_cell(&self.blacklist_status)),
+            json!(sanitize_spreadsheet_cell(&self.blacklist_source)),
+            json!(sanitize_spreadsheet_cell(&self.domain_age)),
+            json!(sanitize_spreadsheet_cell(&self.hosting_ip)),
+            json!(sanitize_spreadsheet_cell(&self.payment_mode)),
+            json!(sanitize_spreadsheet_cell(&self.gateway)),
+            json!(sanitize_spreadsheet_cell(&self.anonymous_transfer)),
+            json!(sanitize_spreadsheet_cell(&self.suspicious_payment)),
+            json!(sanitize_spreadsheet_cell(&self.payment_red_flags)),
+            json!(sanitize_spreadsheet_cell(&self.website_red_flags)),
             json!(self.red_flag_percentage),
-            json!(self.risk_level),
+            json!(sanitize_spreadsheet_cell(&self.risk_level)),
             json!(self.ai_confidence),
-            json!(self.evidence_available),
-            json!(self.human_verification),
-            json!(self.remarks),
-            json!(self.recommended_action),
-            json!(self.capture_timestamp),
+            json!(sanitize_spreadsheet_cell(&self.evidence_available)),
+            json!(sanitize_spreadsheet_cell(&self.human_verification)),
+            json!(sanitize_spreadsheet_cell(&self.remarks)),
+            json!(sanitize_spreadsheet_cell(&self.recommended_action)),
+            json!(sanitize_spreadsheet_cell(&self.capture_timestamp)),
         ]
     }
 }
@@ -264,5 +272,16 @@ mod tests {
         let row = CaseExportRow::from(&c);
         assert_eq!(EXPECTED_OUTPUT_HEADERS.len(), 24);
         assert_eq!(row.to_json_cells().len(), 24);
+    }
+
+    #[test]
+    fn neutralizes_csv_formula_injection() {
+        assert_eq!(
+            sanitize_spreadsheet_cell("=CMD|' /C calc'!A0"),
+            "'=CMD|' /C calc'!A0"
+        );
+        assert_eq!(sanitize_spreadsheet_cell("+1+1"), "'+1+1");
+        assert_eq!(sanitize_spreadsheet_cell("@SUM(A1:A2)"), "'@SUM(A1:A2)");
+        assert_eq!(sanitize_spreadsheet_cell("normal text"), "normal text");
     }
 }

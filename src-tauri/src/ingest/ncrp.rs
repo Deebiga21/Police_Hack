@@ -1,38 +1,120 @@
-use crate::contracts::case_record::{CaseRecord, Capture, DomainIntel, PaymentIntel, Verification, WebsiteRisk};
-use crate::error::Result;
+use crate::contracts::case_record::{
+    Capture, CaseRecord, DomainIntel, Indicators, PaymentIntel, Verification, WebsiteRisk,
+};
+use crate::error::{KavalanError, Result};
 use crate::ingest::indicators::{extract_domain, extract_indicators};
 use calamine::{Reader, Xlsx};
 use csv::ReaderBuilder;
+use std::io::Cursor;
 use std::path::Path;
 use uuid::Uuid;
 
+pub const MAX_INGEST_BYTES: u64 = 10 * 1024 * 1024; // 10 MB cap against ZIP/CSV bombs
+pub const MAX_INGEST_ROWS: usize = 100;
+
+const VICTIM_PII_HEADER_TOKENS: &[&str] = &[
+    "victim",
+    "complainant",
+    "applicant",
+    "petitioner",
+    "aadhaar",
+    "aadhar",
+    "pan",
+    "dob",
+    "birth",
+    "address",
+    "pincode",
+    "father",
+    "mother",
+];
+
+const SUSPECT_CONTENT_HEADERS: &[&str] = &[
+    "narration",
+    "crime_additional_info",
+    "additional_info",
+    "url",
+    "suspect_url",
+    "website",
+    "suspect_phone",
+    "suspect_upi_id",
+    "suspect_email",
+    "suspect_social_handle",
+    "suspect_app_name",
+];
+
+fn is_victim_pii_header(header: &str) -> bool {
+    let lower = header.trim().to_ascii_lowercase();
+    VICTIM_PII_HEADER_TOKENS.iter().any(|tok| lower.contains(tok))
+}
+
+fn looks_like_header_row(cells: &[String]) -> bool {
+    cells.iter().any(|c| {
+        let lower = c.trim().to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "complaint_id"
+                | "complaint id"
+                | "fir_no"
+                | "narration"
+                | "suspect_url"
+                | "url"
+                | "website"
+                | "crime_additional_info"
+        )
+    })
+}
+
 pub fn parse_ncrp_file(file_path: &str) -> Result<Vec<CaseRecord>> {
+    if file_path.starts_with("\\\\") {
+        return Err(KavalanError::InvalidInput(
+            "UNC network file paths are not allowed for NCRP ingestion".into(),
+        ));
+    }
     let path = Path::new(file_path);
-    let extension = path.extension()
+    let meta = std::fs::metadata(path)?;
+    if meta.len() > MAX_INGEST_BYTES {
+        return Err(KavalanError::InvalidInput(format!(
+            "NCRP file exceeds 10 MB limit ({} bytes)",
+            meta.len()
+        )));
+    }
+    let bytes = std::fs::read(path)?;
+    parse_ncrp_bytes(file_path, &bytes)
+}
+
+pub fn parse_ncrp_bytes(file_name: &str, bytes: &[u8]) -> Result<Vec<CaseRecord>> {
+    if (bytes.len() as u64) > MAX_INGEST_BYTES {
+        return Err(KavalanError::InvalidInput(format!(
+            "NCRP upload exceeds 10 MB limit ({} bytes)",
+            bytes.len()
+        )));
+    }
+    let extension = Path::new(file_name)
+        .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
 
-    let records = match extension.as_str() {
-        "xlsx" => parse_xlsx(file_path)?,
-        "csv" => parse_csv(file_path)?,
-        _ => return Err(crate::error::KavalanError::InvalidInput(
-            format!("unsupported file extension: {extension}"),
-        )),
-    };
-
-    Ok(records)
+    match extension.as_str() {
+        "xlsx" => parse_xlsx_bytes(bytes),
+        "csv" => parse_csv_bytes(bytes),
+        _ => Err(KavalanError::InvalidInput(format!(
+            "unsupported file extension: {extension}"
+        ))),
+    }
 }
 
-fn parse_xlsx(file_path: &str) -> Result<Vec<CaseRecord>> {
-    let file = std::fs::File::open(file_path)
-        .map_err(|e| crate::error::KavalanError::Io(e))?;
-    let mut workbook: Xlsx<std::fs::File> = Xlsx::new(file)
-        .map_err(|e| crate::error::KavalanError::Calamine(e.to_string()))?;
+fn parse_xlsx_bytes(bytes: &[u8]) -> Result<Vec<CaseRecord>> {
+    let mut workbook: Xlsx<Cursor<&[u8]>> =
+        Xlsx::new(Cursor::new(bytes)).map_err(|e| KavalanError::Calamine(e.to_string()))?;
     let mut all_records = Vec::new();
 
     for sheet_name in workbook.sheet_names() {
+        if all_records.len() >= MAX_INGEST_ROWS {
+            break;
+        }
         if let Ok(range) = workbook.worksheet_range(&sheet_name) {
-            let records = parse_sheet_range(&range)?;
+            let remaining = MAX_INGEST_ROWS - all_records.len();
+            let records = parse_sheet_range(&range, remaining)?;
             all_records.extend(records);
         }
     }
@@ -40,19 +122,32 @@ fn parse_xlsx(file_path: &str) -> Result<Vec<CaseRecord>> {
     Ok(all_records)
 }
 
-fn parse_csv(file_path: &str) -> Result<Vec<CaseRecord>> {
+fn parse_csv_bytes(bytes: &[u8]) -> Result<Vec<CaseRecord>> {
     let mut rdr = ReaderBuilder::new()
+        .has_headers(false)
         .flexible(true)
-        .from_path(file_path)?;
+        .from_reader(Cursor::new(bytes));
     let mut all_records = Vec::new();
+    let mut headers: Option<Vec<String>> = None;
 
     for result in rdr.records() {
+        if all_records.len() >= MAX_INGEST_ROWS {
+            break;
+        }
         let record = result?;
-        let row: Vec<String> = record.iter().map(|s| s.to_string()).collect();
+        let row: Vec<String> = record.iter().map(|s| s.trim().to_string()).collect();
         if row.is_empty() || row.iter().all(|s| s.is_empty()) {
             continue;
         }
-        if let Some(case_rec) = row_to_case(&row) {
+        if headers.is_none() && looks_like_header_row(&row) {
+            headers = Some(row);
+            continue;
+        }
+        let maybe_case = match &headers {
+            Some(hdrs) => row_to_case_with_headers(hdrs, &row),
+            None => row_to_case_headerless(&row),
+        };
+        if let Some(case_rec) = maybe_case {
             all_records.push(case_rec);
         }
     }
@@ -60,28 +155,25 @@ fn parse_csv(file_path: &str) -> Result<Vec<CaseRecord>> {
     Ok(all_records)
 }
 
-#[allow(dead_code)]
-fn parse_sheet_rows(range: calamine::DataType) -> Result<Vec<CaseRecord>> {
-    // calamine::Range is an iterator of rows; we need the actual range type
-    // Use the Range type from calamine
-    let _ = range;
-    Ok(Vec::new())
-}
-
-/// Parse rows from a calamine RangeRef
+/// Parse rows from a calamine Range with a row limit.
 pub fn parse_sheet_range(
     range: &calamine::Range<calamine::DataType>,
+    max_rows: usize,
 ) -> Result<Vec<CaseRecord>> {
     let mut records = Vec::new();
     let mut header_map: Option<Vec<String>> = None;
 
     for row in range.rows() {
-        let cells: Vec<String> = row.iter()
-            .map(|cell| data_type_to_string(cell))
-            .collect();
+        if records.len() >= max_rows {
+            break;
+        }
+        let cells: Vec<String> = row.iter().map(data_type_to_string).collect();
+        if cells.iter().all(|s| s.trim().is_empty()) {
+            continue;
+        }
 
         if header_map.is_none() {
-            header_map = Some(cells.clone());
+            header_map = Some(cells);
             continue;
         }
 
@@ -108,45 +200,86 @@ fn data_type_to_string(cell: &calamine::DataType) -> String {
     }
 }
 
-fn row_to_case(row: &[String]) -> Option<CaseRecord> {
-    // CSV without headers: try to map common positions
-    // Position 0: complaint_id, 1: narration, 2: url, etc.
-    // We'll be lenient and just extract from all text
-    let text = row.join(" ");
-    if text.trim().is_empty() {
+/// Headerless CSV fallback: extract only complaint_id (col 0) and http(s) URLs to avoid scraping victim PII.
+fn row_to_case_headerless(row: &[String]) -> Option<CaseRecord> {
+    let joined = row.join(" ");
+    let all_ind = extract_indicators(&joined);
+    if all_ind.urls.is_empty() {
         return None;
     }
-    Some(case_from_text(&text, ""))
+    let complaint_id = row.first().map(|s| s.trim()).unwrap_or("");
+    let urls_only = Indicators {
+        urls: all_ind.urls,
+        social_handles: Vec::new(),
+        telegram: Vec::new(),
+        whatsapp: Vec::new(),
+        emails: Vec::new(),
+        phones: Vec::new(),
+        upi_ids: Vec::new(),
+    };
+    Some(case_from_indicators(urls_only, complaint_id))
 }
 
 fn row_to_case_with_headers(headers: &[String], cells: &[String]) -> Option<CaseRecord> {
     let get = |name: &str| -> String {
-        headers.iter().position(|h| h.eq_ignore_ascii_case(name))
+        headers
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(name))
             .and_then(|i| cells.get(i).cloned())
             .unwrap_or_default()
     };
 
-    let complaint_id = if !get("complaint_id").is_empty() { get("complaint_id") } else if !get("complaint id").is_empty() { get("complaint id") } else { get("fir_no") };
-    let narration = if !get("narration").is_empty() { get("narration") } else if !get("crime_additional_info").is_empty() { get("crime_additional_info") } else { get("additional_info") };
-    let raw_url = if !get("url").is_empty() { get("url") } else if !get("suspect_url").is_empty() { get("suspect_url") } else { get("website") };
-
-    let text = if !narration.is_empty() {
-        format!("{} {}", narration, raw_url)
+    let complaint_id = if !get("complaint_id").is_empty() {
+        get("complaint_id")
+    } else if !get("complaint id").is_empty() {
+        get("complaint id")
     } else {
-        cells.join(" ")
+        get("fir_no")
     };
 
+    // Collect only suspect/incident columns and explicitly drop victim PII columns (AGENTS.md §8)
+    let mut safe_parts: Vec<String> = Vec::new();
+    for (idx, h) in headers.iter().enumerate() {
+        if is_victim_pii_header(h) {
+            continue;
+        }
+        let lower = h.trim().to_ascii_lowercase();
+        if SUSPECT_CONTENT_HEADERS.contains(&lower.as_str()) {
+            if let Some(val) = cells.get(idx) {
+                if !val.trim().is_empty() {
+                    safe_parts.push(val.trim().to_string());
+                }
+            }
+        }
+    }
+
+    if safe_parts.is_empty() {
+        for (idx, h) in headers.iter().enumerate() {
+            if is_victim_pii_header(h) {
+                continue;
+            }
+            if let Some(val) = cells.get(idx) {
+                if !val.trim().is_empty() {
+                    safe_parts.push(val.trim().to_string());
+                }
+            }
+        }
+    }
+
+    let text = safe_parts.join(" ");
     if text.trim().is_empty() {
         return None;
     }
 
-    Some(case_from_text(&text, &complaint_id))
+    let indicators = extract_indicators(&text);
+    Some(case_from_indicators(indicators, &complaint_id))
 }
 
-fn case_from_text(text: &str, complaint_id: &str) -> CaseRecord {
+fn case_from_indicators(indicators: Indicators, complaint_id: &str) -> CaseRecord {
     let id = Uuid::new_v4().to_string();
-    let indicators = extract_indicators(text);
-    let domain = indicators.urls.first()
+    let domain = indicators
+        .urls
+        .first()
         .and_then(|u| extract_domain(u))
         .unwrap_or_default();
 
@@ -167,5 +300,29 @@ fn case_from_text(text: &str, complaint_id: &str) -> CaseRecord {
         related_domains: Vec::new(),
         verification: Verification::default(),
         schema_version: crate::contracts::case_record::CONTRACT_VERSION.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ncrp_csv_drops_victim_pii_and_parses_headers() {
+        let csv_data = concat!(
+            "complaint_id,victim_name,victim_phone,victim_email,victim_aadhaar,narration,suspect_url,suspect_upi_id\n",
+            "TN-NCRP-2026-77777,Ravi Kumar,9876543210,victim@gmail.com,123456789012,",
+            "Fake SBI KYC page asked for OTP,https://sbi-kyc-fake.test/login,scammer@ybl\n"
+        );
+        let cases = parse_ncrp_bytes("export.csv", csv_data.as_bytes()).unwrap();
+        assert_eq!(cases.len(), 1);
+        let c = &cases[0];
+        assert_eq!(c.complaint_id, "TN-NCRP-2026-77777");
+        assert_eq!(c.raw_url, "https://sbi-kyc-fake.test/login");
+        assert_eq!(c.domain, "sbi-kyc-fake.test");
+        assert!(c.indicators.upi_ids.iter().any(|u| u == "scammer@ybl"));
+        // Victim PII must NOT be scraped into indicators
+        assert!(!c.indicators.phones.iter().any(|p| p.contains("9876543210")));
+        assert!(!c.indicators.emails.iter().any(|e| e.contains("victim@gmail.com")));
     }
 }

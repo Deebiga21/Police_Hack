@@ -17,12 +17,24 @@ def _flatten_name(name_tuple: Any) -> str | None:
     return ", ".join(parts) if parts else None
 
 
+def _connect_pinned_public(pinned_ip: str, port: int, timeout: float) -> socket.socket:
+    sock = socket.create_connection((pinned_ip, port), timeout=timeout)
+    try:
+        peer_ip = sock.getpeername()[0]
+        if not cap._is_ip_allowed(peer_ip):
+            sock.close()
+            raise ValueError("Non-public peer IP refused")
+    except Exception:
+        sock.close()
+        raise
+    return sock
+
+
 def _inspect_tls_sync(domain: str, port: int = 443, timeout: float = 8.0) -> dict[str, Any]:
     clean = (domain or "").strip().rstrip(".")
     if not clean:
         raise ValueError("Empty domain")
-    if not cap.is_public(clean):
-        raise ValueError("Private, loopback and reserved addresses are refused")
+    pinned_ip = cap.resolve_pinned_public_ip(clean)
 
     result: dict[str, Any] = {
         "domain": clean,
@@ -35,11 +47,14 @@ def _inspect_tls_sync(domain: str, port: int = 443, timeout: float = 8.0) -> dic
         "error": None,
     }
 
-    # Try verified handshake first; if cert is expired/self-signed, fall back to unverified metadata read
-    # using a temporary DER/PEM fetch so we still record accurate issuer and validity dates.
+    if pinned_ip is None:
+        result["error"] = "DNS resolution failed"
+        return result
+
+    # Try verified handshake first using pinned IP (no second DNS lookup) + SNI server_hostname
     try:
         ctx = ssl.create_default_context()
-        with socket.create_connection((clean, port), timeout=timeout) as sock:
+        with _connect_pinned_public(pinned_ip, port, timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=clean) as ssock:
                 cert = ssock.getpeercert()
                 result["verified"] = True
@@ -56,7 +71,7 @@ def _inspect_tls_sync(domain: str, port: int = 443, timeout: float = 8.0) -> dic
         ctx_unverified = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx_unverified.check_hostname = False
         ctx_unverified.verify_mode = ssl.CERT_NONE
-        with socket.create_connection((clean, port), timeout=timeout) as sock:
+        with _connect_pinned_public(pinned_ip, port, timeout) as sock:
             with ctx_unverified.wrap_socket(sock, server_hostname=clean) as ssock:
                 der_bytes = ssock.getpeercert(binary_form=True)
                 if der_bytes:

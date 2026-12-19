@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -21,18 +22,38 @@ import notice_gen
 import tls_probe
 
 CONTRACT_VERSION = "1.0.0"
+_FALLBACK_RUNTIME_TOKEN = secrets.token_hex(32)
 
 app = FastAPI(title="Kavalan Sidecar", version=CONTRACT_VERSION)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
+def _allowed_roots() -> list[Path]:
+    roots = [cap.DATA_DIR.resolve()]
+    appdata = os.getenv("APPDATA")
+    if appdata:
+        roots.append((Path(appdata) / "Kavalan").resolve())
+    extra = os.getenv("KAVALAN_EXTRA_ALLOWED_DIR")
+    if extra:
+        roots.append(Path(extra).resolve())
+    return roots
+
+
+def _ensure_confined_path(raw_path: str | Path, *, must_have_suffix: str | None = None) -> Path:
+    p = Path(raw_path).resolve()
+    if not any(p == root or p.is_relative_to(root) for root in _allowed_roots()):
+        raise HTTPException(403, "Path outside allowed Kavalan data directories")
+    if must_have_suffix and p.suffix.lower() != must_have_suffix.lower():
+        raise HTTPException(422, f"File path must end with {must_have_suffix}")
+    return p
+
+
 @app.middleware("http")
 async def verify_kavalan_token(request: Request, call_next):
-    expected = os.getenv("KAVALAN_SIDECAR_TOKEN", "")
-    if expected:
-        provided = request.headers.get("X-Kavalan-Token", "")
-        if not hmac.compare_digest(provided, expected):
-            return JSONResponse(status_code=401, content={"detail": "Invalid or missing X-Kavalan-Token"})
+    expected = os.getenv("KAVALAN_SIDECAR_TOKEN") or _FALLBACK_RUNTIME_TOKEN
+    provided = request.headers.get("X-Kavalan-Token", "")
+    if not hmac.compare_digest(provided, expected):
+        return JSONResponse(status_code=401, content={"detail": "Invalid or missing X-Kavalan-Token"})
     return await call_next(request)
 
 
@@ -199,7 +220,8 @@ async def tls_endpoint(body: TlsRequest):
 
 @app.post("/export/xlsx")
 def export_xlsx_endpoint(body: XlsxExportRequest):
-    out = exporter.write_xlsx(body.file_path, body.sheet_name, body.headers, body.rows)
+    safe_out = _ensure_confined_path(body.file_path, must_have_suffix=".xlsx")
+    out = exporter.write_xlsx(safe_out, body.sheet_name, body.headers, body.rows)
     return {"file_path": str(out), "row_count": len(body.rows)}
 
 
@@ -218,7 +240,8 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
     domain_intel = case.get("domain_intel") or {}
     risk = case.get("website_risk") or {}
     sha = (capture.get("screenshot_sha256") or "").strip()
-    shot_path = (capture.get("screenshot_path") or "").strip() or None
+    raw_shot_path = (capture.get("screenshot_path") or "").strip() or None
+    shot_path = str(_ensure_confined_path(raw_shot_path)) if raw_shot_path else None
 
     echoed = (verification.get("screenshot_sha256_echo") or "").strip()
     if sha and echoed and echoed.lower() != sha.lower():
@@ -301,7 +324,7 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
         "officer.prepared.phone": na,
         "officer.prepared.badge_no": na,
     }
-    out_dir = Path(body.output_dir) if body.output_dir else (cap.DATA_DIR / "notices")
+    out_dir = _ensure_confined_path(body.output_dir) if body.output_dir else (cap.DATA_DIR / "notices").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_base = f"notice_{case_id}_{ref}".replace("/", "_").replace("\\", "_")
     res = notice_gen.render_notice(

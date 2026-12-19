@@ -15,6 +15,13 @@ def _col_letter(idx: int) -> str:
     return out
 
 
+def sanitize_cell_text(txt: str) -> str:
+    """Neutralize spreadsheet formula/DDE injection for text cells."""
+    if txt and txt[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + txt
+    return txt
+
+
 def _cell_xml(col_idx: int, row_idx: int, val: object) -> str:
     ref = f"{_col_letter(col_idx)}{row_idx}"
     if isinstance(val, bool):
@@ -24,6 +31,7 @@ def _cell_xml(col_idx: int, row_idx: int, val: object) -> str:
     txt = "" if val is None else str(val)
     # Strip ASCII control characters invalid in XML 1.0
     txt = "".join(ch for ch in txt if ch in ("\t", "\n", "\r") or ord(ch) >= 0x20)
+    txt = sanitize_cell_text(txt)
     return f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escape(txt)}</t></is></c>'
 
 

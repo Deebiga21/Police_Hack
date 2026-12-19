@@ -227,3 +227,40 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 - `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
 - `cargo check` (`src-tauri/`): **PASS** (0 errors, 0 warnings)
 - `cargo test` (`src-tauri/`): **14 passed, 0 failed**
+
+---
+
+## 10. Phase 10 — Full Adversarial Security Hardening (All 9 Findings Patched)
+
+### Vulnerabilities Patched
+1. **DNS Rebinding (TOCTOU) & Fail-Open SSRF (`sidecar/capture.py`, `sidecar/tls_probe.py`):**
+   - Added single-resolution `resolve_pinned_public_ip()` and Chromium `--host-resolver-rules=MAP <host> <pinned_ip>` pinning + post-connect `server_addr()` IP verification on every observed response before screenshot/HTML capture.
+   - `tls_probe.py` now connects sockets directly to `(pinned_ip, port)` with SNI `server_hostname=clean` and post-connect `getpeername()` verification.
+2. **Fail-Closed Sidecar Auth & Path Confinement (`sidecar/main.py`):**
+   - Sidecar now generates a 32-byte `_FALLBACK_RUNTIME_TOKEN` so missing `KAVALAN_SIDECAR_TOKEN` fails closed (`401`) rather than disabling auth.
+   - Added `_ensure_confined_path()` jailing `/export/xlsx` (must also end with `.xlsx`) and `/notice` (`output_dir` and `screenshot_path`) inside `cap.DATA_DIR`, `%APPDATA%\Kavalan`, or test `KAVALAN_EXTRA_ALLOWED_DIR`.
+3. **Strict WebView CSP, Minimal Capabilities, & Model Pull Allowlist (`src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/commands/ollama_models.rs`):**
+   - Replaced `"csp": null` with a strict CSP blocking external `connect-src`/`script-src`/`object-src`/`frame-ancestors` while preserving R3F and Tauri IPC.
+   - Removed unused `"opener:default"` from `capabilities/default.json`.
+   - Restricted `pull_ollama_model` to `ALLOWED_OLLAMA_MODELS` (blocks arbitrary/remote registries).
+4. **URL Guard Wiring & WHOIS/RDAP Injection Defence (`src-tauri/src/intel/url_guard.rs`, `indicators.rs`, `whois.rs`, `commands/ingest.rs`):**
+   - `extract_domain()` now uses `url_guard::parse_http_url` (rejecting `@` userinfo and stripping `?`/`#`).
+   - Added `is_valid_dns_domain()` and enforced it in `whois_lookup`, `rdap_lookup`, and `ingest.rs` alongside `validate_public_url()` before any outbound DNS/WHOIS/TLS/sidecar call.
+5. **ML Evasion Fix (`sidecar/url_scorer.py`):**
+   - Required `feats[20] == 0` (`indian_brand_hits == 0`) for `clean_root_damping` so non-allowlisted look-alike brand domains (e.g. `https://onlinesbi-india.com/`) retain high phishing scores (`>= 80`).
+6. **CSV / Spreadsheet Formula Injection (`src-tauri/src/commands/export_report.rs`, `sidecar/exporter.py`):**
+   - Added `sanitize_spreadsheet_cell()` / `sanitize_cell_text()` neutralizing leading `=`, `+`, `-`, `@`, `\t`, `\r` cells with a leading `'`.
+7. **Victim PII Dropping & SQLite Immutability Triggers (`src-tauri/src/ingest/ncrp.rs`, `src-tauri/src/db/schema.rs`, `src-tauri/src/commands/generate_notice.rs`):**
+   - `ncrp.rs` now parses CSV headers, drops victim/complainant/Aadhaar/PAN/DOB/address PII columns, and extracts only URLs on headerless CSVs.
+   - Added `notices` table + `notices_table_require_confirmed` (H1), `audit_no_update` (H9), and `evidence_immutable_on_cases` (P14) SQLite triggers.
+8. **Prompt Injection Isolation & Loopback-Only Ollama (`src-tauri/src/ollama/client.rs`, `src-tauri/src/commands/ask_notepad.rs`):**
+   - Aligned Rust `OllamaClient` default model to `qwen3:8b-8k`, added `think: false`, and enforced loopback-only endpoints (`127.0.0.1` / `localhost` / `::1`).
+   - Wrapped case context in `<untrusted_data>` with `<`/`>` escaping, control-char stripping, length caps, and system-prompt isolation.
+9. **Async Non-Blocking Ingestion, 10 MB / 100-Row Caps, & Safe Bytes Upload (`src-tauri/src/commands/ingest.rs`, `src-tauri/src/lib.rs`, `src/services/kavalanApi.ts`, `src/components/TableEdgeControls.tsx`, `src/App.tsx`):**
+   - Added `ingest_ncrp_bytes` command and `tokio::task::spawn_blocking` execution with `kavalan://analysis-progress` events, 10 MB size cap, 100-row batch cap, and client-side validation + byte upload from `<input type="file">`.
+
+### Verification Results (Phase 10)
+- `sidecar\.venv\Scripts\python.exe -m pytest -v sidecar/tests/test_sidecar.py`: **12 passed, 0 failed**
+- `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
+- `cargo check` (`src-tauri/`): **PASS** (0 errors, **0 warnings**)
+- `cargo test` (`src-tauri/`): **28 passed, 0 failed**

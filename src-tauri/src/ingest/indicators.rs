@@ -70,7 +70,9 @@ pub fn extract_indicators(text: &str) -> Indicators {
 }
 
 pub fn extract_domain(url: &str) -> Option<String> {
-    DOMAIN_FROM_URL_RE.captures(url).map(|c| c[1].to_string())
+    crate::intel::url_guard::parse_http_url(url)
+        .ok()
+        .map(|p| p.host)
 }
 
 #[cfg(test)]
@@ -97,5 +99,14 @@ mod tests {
         let text = "Call +91 9876543210 or 9876543210";
         let ind = extract_indicators(text);
         assert!(!ind.phones.is_empty());
+    }
+
+    #[test]
+    fn test_extract_domain_rejects_userinfo_and_strips_query() {
+        assert_eq!(extract_domain("https://onlinesbi.sbi@evil.xyz/login"), None);
+        assert_eq!(
+            extract_domain("https://evil.xyz?fake=1#frag").as_deref(),
+            Some("evil.xyz")
+        );
     }
 }

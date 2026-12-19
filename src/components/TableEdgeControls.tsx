@@ -17,7 +17,7 @@ interface TableEdgeControlsProps {
   activeFilter: RiskFilter;
   onFilterChange: (filter: RiskFilter) => void;
   onSelectCase: (caseItem: CaseRecord) => void;
-  onIngestFile: (filePath: string) => Promise<void>;
+  onIngestFile: (fileName: string, fileBytes?: number[]) => Promise<void>;
 }
 
 const FILTERS: Array<{ id: RiskFilter; label: string }> = [
@@ -47,7 +47,16 @@ export function TableEdgeControls({
     setIngesting(true);
     setIngestError(null);
     try {
-      await onIngestFile(file.name);
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith(".csv") && !lower.endsWith(".xlsx")) {
+        throw new Error("Only .csv and .xlsx NCRP exports are supported.");
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        throw new Error("File exceeds the 10 MB NCRP ingestion safety limit.");
+      }
+      const buf = await file.arrayBuffer();
+      const bytes = Array.from(new Uint8Array(buf));
+      await onIngestFile(file.name, bytes);
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : "Failed to ingest NCRP file");
     } finally {

@@ -101,6 +101,16 @@ pub fn generate_notice(
 
     case_rec.verification.action_recommended = ActionRecommended::Notice;
     update_case(&conn, &case_rec)?;
+    conn.execute(
+        "INSERT INTO notices (id, case_id, format, file_path, issued_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            &case_id,
+            &format,
+            &file_path,
+            &verified_officer.name
+        ],
+    )?;
 
     Ok(file_path)
 }

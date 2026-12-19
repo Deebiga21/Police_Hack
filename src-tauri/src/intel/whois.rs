@@ -3,6 +3,11 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 pub fn whois_lookup(domain: &str) -> Result<WhoisRecord, String> {
+    if !crate::intel::url_guard::is_valid_dns_domain(domain)
+        || crate::intel::url_guard::is_blocked_hostname(domain)
+    {
+        return Err("invalid or blocked domain for WHOIS".into());
+    }
     let addr = "whois.iana.org:43".parse::<std::net::SocketAddr>().map_err(|e| format!("WHOIS address parse failed: {e}"))?;
     let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))
         .map_err(|e| format!("WHOIS connection failed: {e}"))?;
@@ -65,6 +70,11 @@ fn parse_whois(response: &str) -> Result<WhoisRecord, String> {
 }
 
 pub fn rdap_lookup(domain: &str) -> Result<WhoisRecord, String> {
+    if !crate::intel::url_guard::is_valid_dns_domain(domain)
+        || crate::intel::url_guard::is_blocked_hostname(domain)
+    {
+        return Err("invalid or blocked domain for RDAP".into());
+    }
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()

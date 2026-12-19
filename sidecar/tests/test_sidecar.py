@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+
+os.environ.setdefault("KAVALAN_SIDECAR_TOKEN", "pytest-test-token")
 
 SIDECAR_DIR = Path(__file__).resolve().parent.parent
 if str(SIDECAR_DIR) not in sys.path:
@@ -16,7 +21,12 @@ import board_agent  # noqa: E402
 import main  # noqa: E402
 from url_scorer import score_url  # noqa: E402
 
-client = TestClient(main.app, base_url="http://127.0.0.1:8765")
+TEST_TOKEN = os.environ["KAVALAN_SIDECAR_TOKEN"]
+client = TestClient(
+    main.app,
+    base_url="http://127.0.0.1:8765",
+    headers={"X-Kavalan-Token": TEST_TOKEN},
+)
 
 
 def test_url_scorer_benign_vs_phishing():
@@ -24,6 +34,7 @@ def test_url_scorer_benign_vs_phishing():
     legit_example = score_url("https://example.com")
     legit_google = score_url("https://www.google.com")
     phish = score_url("http://sbi-kyc-update-verify.xyz/login?otp=1")
+    brand_spoof_root = score_url("https://onlinesbi-india.com/")
 
     assert legit_sbi["available"] is True
     assert phish["available"] is True
@@ -31,6 +42,7 @@ def test_url_scorer_benign_vs_phishing():
     assert legit_example["ml_risk_score"] <= 20
     assert legit_google["ml_risk_score"] <= 30
     assert phish["ml_risk_score"] >= 80
+    assert brand_spoof_root["ml_risk_score"] >= 80
     assert legit_sbi["ml_risk_score"] < phish["ml_risk_score"]
 
 
@@ -104,7 +116,8 @@ def test_analyze_url_endpoint_with_mocked_capture():
     assert "analysis" in data
 
 
-def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path):
+def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("KAVALAN_EXTRA_ALLOWED_DIR", str(tmp_path))
     unconfirmed_case = {
         "id": "case-test-1",
         "complaint_id": "TN-NCRP-2026-00001",
@@ -140,19 +153,21 @@ def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path):
     assert Path(out["file_path"]).is_file()
 
 
-def test_sidecar_token_auth_when_configured(monkeypatch):
+def test_sidecar_token_auth_is_fail_closed(monkeypatch):
+    unauth_client = TestClient(main.app, base_url="http://127.0.0.1:8765")
+
     monkeypatch.setenv("KAVALAN_SIDECAR_TOKEN", "secret-demo-token")
-    r_unauth = client.get("/health")
-    assert r_unauth.status_code == 401
+    assert unauth_client.get("/health").status_code == 401
+    assert unauth_client.get("/health", headers={"X-Kavalan-Token": "wrong"}).status_code == 401
+    assert unauth_client.get("/health", headers={"X-Kavalan-Token": "secret-demo-token"}).status_code == 200
 
-    r_bad = client.get("/health", headers={"X-Kavalan-Token": "wrong"})
-    assert r_bad.status_code == 401
-
-    r_ok = client.get("/health", headers={"X-Kavalan-Token": "secret-demo-token"})
-    assert r_ok.status_code == 200
+    # Even when KAVALAN_SIDECAR_TOKEN is unset, sidecar must fail closed using runtime token
+    monkeypatch.delenv("KAVALAN_SIDECAR_TOKEN", raising=False)
+    assert unauth_client.get("/health").status_code == 401
 
 
-def test_post_notice_tampered_screenshot_returns_error(tmp_path: Path):
+def test_post_notice_tampered_screenshot_returns_error(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("KAVALAN_EXTRA_ALLOWED_DIR", str(tmp_path))
     shot = tmp_path / "evidence.png"
     shot.write_bytes(b"original-screenshot-bytes")
     bad_hash = "0" * 64
@@ -214,13 +229,11 @@ def test_capture_endpoint_contract_shape():
     assert data["payment_intel"]["upi_ids"] == ["scam@upi"]
 
 
-def test_export_xlsx_creates_valid_ooxml_workbook(tmp_path: Path):
-    import zipfile
-    import xml.etree.ElementTree as ET
-
+def test_export_xlsx_creates_valid_ooxml_workbook_and_neutralizes_formulas(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("KAVALAN_EXTRA_ALLOWED_DIR", str(tmp_path))
     out_file = tmp_path / "report.xlsx"
     headers = ["Complaint ID", "URL", "Risk Level", "Red-Flag %"]
-    rows = [["TN-NCRP-2026-0001", "http://phish.test", "High", 75.0]]
+    rows = [["=CMD|' /C calc'!A0", "http://phish.test", "High", 75.0]]
     resp = client.post(
         "/export/xlsx",
         json={
@@ -238,7 +251,21 @@ def test_export_xlsx_creates_valid_ooxml_workbook(tmp_path: Path):
         xml_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
         text_nodes = [el.text for el in xml_root.iter() if el.text]
         assert "Complaint ID" in text_nodes
-        assert "TN-NCRP-2026-0001" in text_nodes
+        assert "'=CMD|' /C calc'!A0" in text_nodes
+
+
+def test_export_xlsx_blocks_path_outside_allowed_roots(tmp_path: Path):
+    forbidden_file = tmp_path / "escape.xlsx"
+    resp = client.post(
+        "/export/xlsx",
+        json={
+            "file_path": str(forbidden_file),
+            "sheet_name": "KavalanReport",
+            "headers": ["A"],
+            "rows": [["B"]],
+        },
+    )
+    assert resp.status_code == 403
 
 
 def test_tls_endpoint_rejects_loopback():

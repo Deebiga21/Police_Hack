@@ -143,7 +143,13 @@ def score_url(url: str) -> dict[str, Any]:
         ):
             prob = min(raw_prob, 0.08)
             calibration = "trusted_domain_allowlist"
-        elif not has_suspicious_lexical and feats[5] <= 1 and (feats[14] == 0 or host.startswith("www.")) and len(path) <= 1:
+        elif (
+            not has_suspicious_lexical
+            and feats[20] == 0
+            and feats[5] <= 1
+            and (feats[14] == 0 or host.startswith("www."))
+            and len(path) <= 1
+        ):
             prob = min(raw_prob, 0.25)
             calibration = "clean_root_damping"
 
