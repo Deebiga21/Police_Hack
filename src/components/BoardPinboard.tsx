@@ -16,7 +16,11 @@ import type {
   RedFlagCategory,
   VerificationStatus,
 } from "../types/kavalan";
-import { formatHitlError, type VerifyCaseHitlOptions } from "../services/kavalanApi";
+import {
+  formatHitlError,
+  getCaptureScreenshot,
+  type VerifyCaseHitlOptions,
+} from "../services/kavalanApi";
 import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import { CorrelationGraph } from "./CorrelationGraph";
 
@@ -89,6 +93,7 @@ export function BoardPinboard({
     "gradcam"
   );
   const [hashCopied, setHashCopied] = useState(false);
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
   const [evidenceViewed, setEvidenceViewed] = useState(
     caseItem.verification.status === "Confirmed"
   );
@@ -114,13 +119,27 @@ export function BoardPinboard({
     setAction(caseItem.verification.action_recommended);
     setEvidenceViewed(caseItem.verification.status === "Confirmed");
     setStatusMessage(null);
+    let cancelled = false;
+    void getCaptureScreenshot(caseItem.id)
+      .then((url) => {
+        if (!cancelled) setScreenshotDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setScreenshotDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [caseItem]);
 
   const gradCamUrl = getGradCamPreviewUrl(caseItem);
+  const resolvedCaptureUrl =
+    screenshotDataUrl ??
+    (caseItem.capture.screenshot_path?.startsWith("data:")
+      ? caseItem.capture.screenshot_path
+      : gradCamUrl);
   const activeThumbUrl =
-    previewMode === "gradcam"
-      ? gradCamUrl
-      : caseItem.capture.screenshot_path ?? gradCamUrl;
+    previewMode === "gradcam" ? gradCamUrl : resolvedCaptureUrl;
 
   const handleCopyHash = async () => {
     if (!caseItem.capture.screenshot_sha256) return;
@@ -241,7 +260,7 @@ export function BoardPinboard({
               onClick={() => setPreviewMode("capture")}
             >
               <img
-                src={caseItem.capture.screenshot_path ?? gradCamUrl}
+                src={resolvedCaptureUrl}
                 alt="Passive Capture"
               />
               <span>Capture</span>

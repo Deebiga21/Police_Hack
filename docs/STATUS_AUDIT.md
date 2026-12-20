@@ -288,3 +288,25 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 | `http://sbi-kyc-update-verify.xyz/login?otp=1` | `92/100` | **`100/100`** |
 | `http://pm-kisan-yojana-claim.top/PMKisan_Update.apk` | `97/100` | **`100/100`** |
 | `http://45.142.212.99/hdfc/netbanking/verify` | `99/100` | **`100/100`** |
+
+---
+
+## 12. Phase 12 — End-to-End Integration & Live URL Scanner
+
+### Integration Flaws Resolved
+1. **Live URL Scanner Wired End-to-End (`sidecar/main.py`, `src-tauri/src/intel/sidecar_client.rs`, `src-tauri/src/commands/ingest.rs`, `src-tauri/src/lib.rs`, `src/components/TableEdgeControls.tsx`, `src/App.tsx`, `src/services/kavalanApi.ts`):**
+   - `POST /analyze-url` now also returns `contract_capture` alongside `ml_risk_score`, `ml_assessment`, `board_nodes`, `red_flags`, and `case_summary`.
+   - Rust `SidecarClient::analyze_url()` and `analyze_single_url` IPC command wire the retrained scheme-invariant ML URL classifier + `qwen3:8b-8k` board agent directly into `CaseRecord`s during both live single-URL scans and NCRP file ingestion.
+   - Added a compact **"Scan live URL"** form to `TableEdgeControls.tsx` and fixed null `captured_at` timestamp formatting.
+2. **Default DIG Officer & Empty-DB Demo Seeding (`src-tauri/src/db/connection.rs`):**
+   - `open_db()` now seeds a default TN Police Cyber Crime Wing DIG issuing authority (`is_issuing_authority = 1`) and IO into `officers` (keeping `schema::init` pure DDL for unit tests) so `H5` works out-of-the-box on a fresh DB while still blocking `SP`/`Inspector`.
+   - When `cases` is empty on first launch, `open_db()` writes `%APPDATA%\Kavalan\evidence\demo_seed_capture.png` (valid PNG + real SHA-256 on disk) and seeds 3 synthetic `.test`/`.example` demo cases so the 3D desk is immediately populated and ready for `H2` verification + `DOCX`/`PDF` notice export.
+3. **Rust ↔ Sidecar/Frontend Contract Enum Alignment (`src-tauri/src/contracts/case_record.rs`, `sidecar/main.py`):**
+   - Added explicit `#[serde(rename = "...", alias = "...")]` on `IntelStatus`, `BlacklistStatus`, `CaptureStatus`, `IllegalGatewayIndicator`, `RelationType`, and `VerificationStatus` so outbound JSON matches `docs/CONTRACTS.md` (`"DNS Failure"`, `"Under Monitoring"`, `"Shared IP"`, `"Requires Verification"`, etc.) while remaining backward-compatible with legacy `PascalCase` DB rows.
+4. **Safe WebView2 Screenshot Preview (`src-tauri/src/commands/get_case.rs`, `src/components/BoardPinboard.tsx`):**
+   - Added `get_capture_screenshot(case_id)` IPC command (path-jailed to `%APPDATA%\Kavalan` and `sidecar/data`, 15 MB cap) returning `data:image/png;base64,...` so real Playwright screenshots render cleanly under strict CSP without exposing raw Windows disk paths.
+
+### Verification Results (Phase 12)
+- `sidecar\.venv\Scripts\python.exe -m pytest -v sidecar/tests/test_sidecar.py`: **12 passed, 0 failed**
+- `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
+- `cargo check` & `cargo test` (`src-tauri/`): **0 warnings, 30 passed, 0 failed**

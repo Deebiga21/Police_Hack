@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   FolderOpen,
+  Globe,
   PanelLeftClose,
   PanelLeftOpen,
   Upload,
@@ -18,6 +19,7 @@ interface TableEdgeControlsProps {
   onFilterChange: (filter: RiskFilter) => void;
   onSelectCase: (caseItem: CaseRecord) => void;
   onIngestFile: (fileName: string, fileBytes?: number[]) => Promise<void>;
+  onAnalyzeUrl: (url: string) => Promise<void>;
 }
 
 const FILTERS: Array<{ id: RiskFilter; label: string }> = [
@@ -35,11 +37,30 @@ export function TableEdgeControls({
   onFilterChange,
   onSelectCase,
   onIngestFile,
+  onAnalyzeUrl,
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [liveUrl, setLiveUrl] = useState("");
+  const [scanningUrl, setScanningUrl] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(true);
+
+  const handleScanLiveUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = liveUrl.trim();
+    if (!trimmed) return;
+    setScanningUrl(true);
+    setIngestError(null);
+    try {
+      await onAnalyzeUrl(trimmed);
+      setLiveUrl("");
+    } catch (err) {
+      setIngestError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningUrl(false);
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -104,6 +125,40 @@ export function TableEdgeControls({
         </div>
       </div>
 
+      <form
+        onSubmit={(e) => void handleScanLiveUrl(e)}
+        style={{ display: "flex", gap: 6, margin: "0 0 8px", alignItems: "center" }}
+      >
+        <input
+          type="text"
+          value={liveUrl}
+          onChange={(e) => setLiveUrl(e.target.value)}
+          placeholder="Scan live URL (https://...)"
+          aria-label="Scan live suspect URL"
+          disabled={scanningUrl}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "6px 8px",
+            borderRadius: 6,
+            border: "1px solid rgba(148,163,184,0.28)",
+            background: "rgba(15,23,42,0.7)",
+            color: "#e2e8f0",
+            fontSize: 12,
+          }}
+        />
+        <button
+          type="submit"
+          className="btn-hitl-save"
+          disabled={scanningUrl || !liveUrl.trim()}
+          style={{ padding: "6px 9px", fontSize: 11, whiteSpace: "nowrap" }}
+          title="Run passive capture + ML URL classifier + qwen3:8b-8k brief"
+        >
+          <Globe size={12} />
+          {scanningUrl ? "Scanning..." : "Scan"}
+        </button>
+      </form>
+
       {ingestError && (
         <div
           className="dock-toast"
@@ -155,10 +210,12 @@ export function TableEdgeControls({
 
               <div className="queue-footer">
                 <span>
-                  {new Date(c.capture.captured_at).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
+                  {c.capture.captured_at
+                    ? new Date(c.capture.captured_at).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : c.capture.status}
                 </span>
                 <span>{c.website_risk.red_flag_percentage}% risk</span>
               </div>

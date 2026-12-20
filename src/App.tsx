@@ -7,6 +7,7 @@ import type {
   VerificationStatus,
 } from "./types/kavalan";
 import {
+  analyzeSingleUrl,
   exportCasesReport,
   generateNotice,
   ingestNcrpFile,
@@ -118,6 +119,16 @@ export function App() {
     setMockMode(isUsingMockBackend());
   };
 
+  const handleAnalyzeUrl = async (url: string) => {
+    const created = await analyzeSingleUrl(url);
+    const refreshed = await listCases();
+    setCases(refreshed.length > 0 ? refreshed : [created, ...cases]);
+    setActiveCaseId(created.id);
+    setViewpoint("board");
+    setActiveTab("board");
+    setMockMode(isUsingMockBackend());
+  };
+
   const handleVerifyCase = async (
     caseId: string,
     status: VerificationStatus,
@@ -183,6 +194,7 @@ export function App() {
         onFilterChange={setRiskFilter}
         onSelectCase={handleSelectCase}
         onIngestFile={handleIngest}
+        onAnalyzeUrl={handleAnalyzeUrl}
       />
 
       {/* Right Dock: Evidence Gallery, Correlation Graph & Legal Action */}

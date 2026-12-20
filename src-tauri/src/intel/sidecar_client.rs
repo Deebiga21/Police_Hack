@@ -78,6 +78,106 @@ struct XlsxExportResponse {
     pub file_path: String,
 }
 
+#[derive(Debug, Serialize)]
+struct AnalyzeUrlRequest<'a> {
+    pub url: &'a str,
+    pub use_llm: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)]
+pub struct MlAssessmentDto {
+    #[serde(default)]
+    pub available: bool,
+    pub ml_prob: Option<f64>,
+    pub ml_risk_score: Option<f64>,
+    pub model_name: Option<String>,
+    pub calibration: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)]
+pub struct BoardRedFlagDto {
+    #[serde(default)]
+    pub flag: String,
+    #[serde(default)]
+    pub weight: f64,
+    #[serde(default)]
+    pub evidence: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeDnsDto {
+    #[serde(default)]
+    pub a: Vec<String>,
+    #[serde(default)]
+    pub ns: Vec<String>,
+    #[serde(default)]
+    pub mx: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeWhoisDto {
+    pub registrar: Option<String>,
+    pub domain_created_at: Option<String>,
+    pub domain_expires_at: Option<String>,
+    pub domain_age_days: Option<i64>,
+    #[serde(default)]
+    pub name_servers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeTlsDto {
+    pub issuer_org: Option<String>,
+    pub issuer_cn: Option<String>,
+    pub not_after: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)]
+pub struct AnalyzeContactsDto {
+    #[serde(default)]
+    pub phones: Vec<String>,
+    #[serde(default)]
+    pub emails: Vec<String>,
+    #[serde(default)]
+    pub apk_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeDetailDto {
+    pub dns: Option<AnalyzeDnsDto>,
+    pub whois: Option<AnalyzeWhoisDto>,
+    pub tls: Option<AnalyzeTlsDto>,
+    pub contacts: Option<AnalyzeContactsDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct ContractCaptureEnvelope {
+    pub capture: Capture,
+    pub payment_intel: PaymentIntel,
+    pub visible_text_excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)]
+pub struct AnalyzeUrlResponse {
+    pub source: Option<String>,
+    pub case_summary: Option<String>,
+    pub risk_score: Option<f64>,
+    pub risk_level: Option<String>,
+    pub confidence: Option<f64>,
+    pub ml_risk_score: Option<f64>,
+    pub ml_assessment: Option<MlAssessmentDto>,
+    #[serde(default)]
+    pub red_flags: Vec<BoardRedFlagDto>,
+    pub analysis: Option<AnalyzeDetailDto>,
+    pub contract_capture: Option<ContractCaptureEnvelope>,
+}
+
 pub fn check_major_version(remote_version: &str) -> Result<()> {
     let local_major = CONTRACT_VERSION.split('.').next().unwrap_or("1");
     let remote_major = remote_version.split('.').next().unwrap_or("");
@@ -240,6 +340,28 @@ impl SidecarClient {
             .json()
             .map_err(|e| KavalanError::Sidecar(format!("sidecar /export/xlsx parse error: {e}")))?;
         Ok(parsed.file_path)
+    }
+
+    pub fn analyze_url(&self, url: &str, use_llm: bool) -> Result<AnalyzeUrlResponse> {
+        self.verify_handshake()?;
+        let req = AnalyzeUrlRequest { url, use_llm };
+        let resp = self
+            .with_token(self.http.post(format!("{SIDECAR_URL}/analyze-url")))
+            .json(&req)
+            .send()
+            .map_err(|e| {
+                KavalanError::Sidecar(format!("sidecar unreachable for /analyze-url: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar /analyze-url failed ({status}): {body}"
+            )));
+        }
+        resp.json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar /analyze-url parse error: {e}")))
     }
 }
 

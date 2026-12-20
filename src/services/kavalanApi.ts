@@ -102,6 +102,53 @@ export async function ingestNcrpUpload(
   );
 }
 
+export async function analyzeSingleUrl(
+  url: string,
+  complaintId?: string
+): Promise<CaseRecord> {
+  return callTauriWithFallback<CaseRecord>(
+    "analyze_single_url",
+    { url, complaint_id: complaintId ?? null },
+    () => {
+      const normalized = url.includes("://") ? url.trim() : `https://${url.trim()}`;
+      let host = normalized;
+      try {
+        host = new URL(normalized).hostname;
+      } catch {
+        host = normalized.replace(/^https?:\/\//i, "").split("/")[0];
+      }
+      const nextNum = 44200 + mockStore.length;
+      const created: CaseRecord = {
+        ...structuredClone(MOCK_CASES[0]),
+        id: `live-case-${nextNum}`,
+        complaint_id: complaintId?.trim() || `LIVE-URL-${nextNum}`,
+        raw_url: normalized,
+        final_url: normalized,
+        domain: host,
+        intel_status: "New",
+        verification: {
+          status: "Pending",
+          verified_category: null,
+          reviewer_remarks: "Live URL scanned (mock IPC)",
+          action_recommended: "Verify",
+        },
+      };
+      mockStore = [created, ...mockStore];
+      return structuredClone(created);
+    }
+  );
+}
+
+export async function getCaptureScreenshot(
+  caseId: string
+): Promise<string | null> {
+  return callTauriWithFallback<string | null>(
+    "get_capture_screenshot",
+    { case_id: caseId },
+    () => null
+  );
+}
+
 export interface VerifyCaseHitlOptions {
   screenshotViewed?: boolean;
   captureId?: string | null;

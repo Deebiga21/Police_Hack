@@ -35,22 +35,25 @@ pub struct Indicators {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum IntelStatus {
     New,
+    #[serde(rename = "Previously Reported", alias = "PreviouslyReported")]
     PreviouslyReported,
     Blacklisted,
+    #[serde(rename = "Under Monitoring", alias = "UnderMonitoring")]
     UnderMonitoring,
+    #[serde(rename = "Previously Actioned", alias = "PreviouslyActioned")]
     PreviouslyActioned,
     Whitelisted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum BlacklistStatus {
+    #[serde(rename = "Confirmed Blacklisted", alias = "ConfirmedBlacklisted")]
     ConfirmedBlacklisted,
     Reported,
     Suspected,
+    #[serde(rename = "Not Found", alias = "NotFound")]
     NotFound,
     Unknown,
 }
@@ -67,15 +70,19 @@ pub struct Capture {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum CaptureStatus {
     Success,
+    #[serde(rename = "Login Required", alias = "LoginRequired")]
     LoginRequired,
+    #[serde(rename = "CAPTCHA", alias = "Captcha")]
     Captcha,
+    #[serde(rename = "Geo-blocked", alias = "GeoBlocked")]
     GeoBlocked,
     Timeout,
+    #[serde(rename = "DNS Failure", alias = "DnsFailure")]
     DnsFailure,
     Suspended,
+    #[serde(rename = "Access Denied", alias = "AccessDenied")]
     AccessDenied,
 }
 
@@ -110,10 +117,10 @@ pub struct PaymentIntel {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum IllegalGatewayIndicator {
     Yes,
     No,
+    #[serde(rename = "Requires Verification", alias = "RequiresVerification")]
     RequiresVerification,
 }
 
@@ -168,13 +175,17 @@ pub struct RelatedDomain {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum RelationType {
+    #[serde(rename = "Shared IP", alias = "SharedIp")]
     SharedIp,
+    #[serde(rename = "Shared NS", alias = "SharedNs")]
     SharedNs,
+    #[serde(rename = "Shared SSL", alias = "SharedSsl")]
     SharedSsl,
     Redirect,
+    #[serde(rename = "Shared UPI", alias = "SharedUpI", alias = "SharedUpi")]
     SharedUpI,
+    #[serde(rename = "Look-alike", alias = "LookAlike")]
     LookAlike,
 }
 
@@ -192,11 +203,11 @@ pub struct Verification {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "PascalCase")]
 pub enum VerificationStatus {
     Pending,
     Confirmed,
     Rejected,
+    #[serde(rename = "Further Examination", alias = "FurtherExamination")]
     FurtherExamination,
     Benign,
 }
@@ -324,5 +335,26 @@ impl Default for Verification {
             supersedes_id: None,
             overrode_system: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contract_enums_serialize_to_spaced_strings_and_accept_pascal_aliases() {
+        assert_eq!(serde_json::to_string(&CaptureStatus::DnsFailure).unwrap(), "\"DNS Failure\"");
+        assert_eq!(serde_json::from_str::<CaptureStatus>("\"DNS Failure\"").unwrap(), CaptureStatus::DnsFailure);
+        assert_eq!(serde_json::from_str::<CaptureStatus>("\"DnsFailure\"").unwrap(), CaptureStatus::DnsFailure);
+
+        assert_eq!(serde_json::to_string(&IntelStatus::UnderMonitoring).unwrap(), "\"Under Monitoring\"");
+        assert_eq!(serde_json::from_str::<IntelStatus>("\"UnderMonitoring\"").unwrap(), IntelStatus::UnderMonitoring);
+
+        assert_eq!(serde_json::to_string(&RelationType::SharedIp).unwrap(), "\"Shared IP\"");
+        assert_eq!(serde_json::from_str::<RelationType>("\"SharedIp\"").unwrap(), RelationType::SharedIp);
+
+        assert_eq!(serde_json::to_string(&IllegalGatewayIndicator::RequiresVerification).unwrap(), "\"Requires Verification\"");
+        assert_eq!(serde_json::from_str::<IllegalGatewayIndicator>("\"RequiresVerification\"").unwrap(), IllegalGatewayIndicator::RequiresVerification);
     }
 }

@@ -137,7 +137,7 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
         for idx, label in enumerate(raw_flags)
     ]
     suspicious = bool(payment_red_flags)
-    illegal_ind = "RequiresVerification" if (upi_ids and not gateway_domain) else "No"
+    illegal_ind = "Requires Verification" if (upi_ids and not gateway_domain) else "No"
     return {
         "capture": {
             "status": cap_status,
@@ -207,7 +207,11 @@ async def analyze_url_endpoint(body: AnalyzeUrlRequest):
         board = await board_agent.build_board(
             analysis, prior_indicators=body.prior_indicators, use_llm=body.use_llm
         )
-        return {**board, "analysis": analysis}
+        return {
+            **board,
+            "analysis": analysis,
+            "contract_capture": _map_capture_to_contract((analysis or {}).get("capture") or {}),
+        }
 
 
 @app.post("/tls")
