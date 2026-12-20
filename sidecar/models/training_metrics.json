@@ -1,8 +1,9 @@
 {
   "url_lexical": {
-    "dataset": "malicious_phish.csv",
-    "rows": 641119,
-    "roc_auc": 0.9896
+    "dataset": "malicious_phish.csv + synthetic_indian_calibration",
+    "rows": 681119,
+    "scheme_invariant": true,
+    "roc_auc": 0.9177
   },
   "mendeley_full": {
     "dataset": "dataset_full.csv",

@@ -264,3 +264,27 @@ Preserved `sidecar/url_scorer.py`, `sidecar/models/training_metrics.json`, and `
 - `npx tsc --noEmit && npm run build`: **PASS** (0 errors)
 - `cargo check` (`src-tauri/`): **PASS** (0 errors, **0 warnings**)
 - `cargo test` (`src-tauri/`): **28 passed, 0 failed**
+
+---
+
+## 11. Phase 11 — Scheme-Invariant URL Lexical ML Retraining & Allowlist Fix
+
+### Root Causes Fixed
+1. **Kaggle `malicious_phish.csv` Scheme & `www.` Leakage:** Benign rows in `malicious_phish.csv` had only 9.3% `://` and 3.1% `www.` prefixes (vs 87–100% `://` and 38–70% `www.` for malicious classes), causing normal `https://` URLs with paths (`en.wikipedia.org`, `hdfcbank.com`, `tnesevai.tn.gov.in`) to score `100/100`.
+2. **Feature & Calibration Fixes (`scripts/train_url_classifier.py`, `sidecar/url_scorer.py`):**
+   - Normalized all URLs to be 100% scheme- and `www.`-invariant before computing the 23 lexical features, replacing leaky `is_https` with `untrusted_brand_hit`.
+   - Added 40,000 deterministic synthetic Indian-cybercrime & bare-root benign balancing rows (`seed=42`, zero real PII) and retrained `url_lexical_model.joblib` (`ROC-AUC: 0.9177`, 681,119 rows).
+   - Fixed official-domain allowlist so `/PortalLogin.aspx` or `"bank"` inside verified `.gov.in` / official bank domains no longer disable allowlisting (only `@` userinfo or `.apk` disqualifies).
+
+### Before vs. After (15-URL Live Benchmark)
+| URL | Before | After |
+|---|---|---|
+| `https://tnesevai.tn.gov.in/Citizen/PortalLogin.aspx` | `100/100` | **`2/100`** |
+| `https://www.hdfcbank.com/personal/ways-to-bank` | `100/100` | **`1/100`** |
+| `https://en.wikipedia.org/wiki/Tamil_Nadu_Police` | `100/100` | **`4/100`** |
+| `https://www.bbc.com/news/world-asia-india` (unseen, raw model) | `100/100` | **`14/100`** |
+| `https://onlinesbi-india.com/` (brand spoof root) | `99/100` | **`93/100`** |
+| `https://tneb-ebill.in/` (TNEB spoof root) | `99/100` | **`96/100`** |
+| `http://sbi-kyc-update-verify.xyz/login?otp=1` | `92/100` | **`100/100`** |
+| `http://pm-kisan-yojana-claim.top/PMKisan_Update.apk` | `97/100` | **`100/100`** |
+| `http://45.142.212.99/hdfc/netbanking/verify` | `99/100` | **`100/100`** |

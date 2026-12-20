@@ -1,7 +1,8 @@
 """Local ML URL lexical risk scorer for Kavalan sidecar.
 
 Lazily loads ``sidecar/models/url_lexical_model.joblib`` and computes the
-exact 23 lexical features used during training in ``scripts/train_url_classifier.py``.
+exact 23 scheme- and www.-invariant lexical features used during training
+in ``scripts/train_url_classifier.py``.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import numpy as np
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "url_lexical_model.joblib"
 MODEL_NAME = "url_lexical_hist_gbdt"
 
-# Exact lists from scripts/train_url_classifier.py
+# Exact lists mirrored from scripts/train_url_classifier.py
 SUSPICIOUS_TLDS = {
     "xyz", "top", "vip", "club", "shop", "live", "online", "site", "info",
     "click", "link", "work", "buzz", "tk", "ml", "ga", "cf", "gq", "apk", "cc", "icu",
@@ -35,13 +36,34 @@ INDIAN_BRANDS = (
 TRUSTED_EXACT_DOMAINS = {
     "example.com", "example.org", "example.net",
     "onlinesbi.sbi", "sbi.co.in", "hdfcbank.com", "icicibank.com",
-    "axisbank.com", "npci.org.in", "rbi.org.in", "cybercrime.gov.in",
+    "axisbank.com", "kotak.com", "pnbindia.in", "canarabank.com",
+    "tangedco.org", "tnebnet.org", "npci.org.in", "rbi.org.in",
+    "cybercrime.gov.in", "paytm.com", "phonepe.com",
 }
-TRUSTED_TLDS_OR_SUFFIXES = (".gov.in", ".nic.in", ".ac.in", ".edu.in", ".sbi")
+TRUSTED_REGISTRABLE_DOMAINS = (
+    "wikipedia.org", "wikimedia.org", "google.com", "google.co.in",
+    "github.com", "microsoft.com", "apple.com", "mozilla.org",
+    "hdfcbank.com", "icicibank.com", "axisbank.com", "sbi.co.in",
+    "tangedco.org", "tnebnet.org", "npci.org.in", "rbi.org.in",
+)
+TRUSTED_TLDS_OR_SUFFIXES = (".gov.in", ".nic.in", ".ac.in", ".edu.in", ".res.in", ".sbi")
 IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 _model: Any = None
 _model_load_attempted = False
+
+
+def is_trusted_official_host(bare_host: str) -> bool:
+    h = bare_host.strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h in TRUSTED_EXACT_DOMAINS:
+        return True
+    if any(h.endswith(suf) for suf in TRUSTED_TLDS_OR_SUFFIXES):
+        return True
+    if any(h == d or h.endswith("." + d) for d in TRUSTED_REGISTRABLE_DOMAINS):
+        return True
+    return False
 
 
 def _shannon_entropy(s: str) -> float:
@@ -53,51 +75,57 @@ def _shannon_entropy(s: str) -> float:
 
 
 def extract_features(url: str) -> np.ndarray:
-    """Extract the 23 lexical features matching training order as a (1, 23) float32 array."""
-    raw = str(url).strip().lower()
-    raw_for_parse = "http://" + raw if "://" not in raw else raw
+    """Extract the 23 scheme- and www.-invariant lexical features matching training order."""
+    raw_in = str(url).strip().lower()
+    raw_for_parse = "http://" + raw_in if "://" not in raw_in else raw_in
 
     try:
         parsed = urlparse(raw_for_parse)
-        host = parsed.hostname or ""
-        path = parsed.path or ""
+        host = (parsed.hostname or "").rstrip(".")
+        bare_host = host[4:] if host.startswith("www.") else host
+        norm_path = (parsed.path or "").rstrip("/")
         query = parsed.query or ""
+        netloc = parsed.netloc or ""
     except ValueError:
-        host, path, query = "", "", ""
+        bare_host, norm_path, query, netloc = "", "", "", ""
 
-    parts = [p for p in host.split(".") if p]
+    has_at = 1.0 if "@" in (netloc or raw_in.split("/", 1)[0]) else 0.0
+    canon = bare_host + norm_path + ("?" + query if query else "")
+
+    parts = [p for p in bare_host.split(".") if p]
     tld = parts[-1] if parts else ""
     subdomain_depth = max(0, len(parts) - 2)
 
-    digits = sum(ch.isdigit() for ch in raw)
-    specials = sum(ch in "-_@?=&#%" for ch in raw)
-    kw_hits = sum(kw in raw for kw in LURE_KEYWORDS)
-    brand_hits = sum(br in host for br in INDIAN_BRANDS)
+    digits = sum(ch.isdigit() for ch in canon)
+    specials = sum(ch in "-_@?=&#%" for ch in canon)
+    kw_hits = sum(kw in canon for kw in LURE_KEYWORDS)
+    brand_hits = sum(br in bare_host for br in INDIAN_BRANDS)
+    untrusted_brand_hit = float(brand_hits > 0 and not is_trusted_official_host(bare_host))
 
     features = [
-        len(raw),                           # url_len
-        len(host),                          # host_len
-        len(path),                          # path_len
-        len(query),                         # query_len
-        raw.count("."),                     # dot_count
-        raw.count("-"),                     # dash_count
-        raw.count("_"),                     # underscore_count
-        raw.count("/"),                     # slash_count
-        raw.count("@"),                     # at_count
-        raw.count("?"),                     # question_count
-        raw.count("="),                     # equal_count
-        digits,                             # digit_count
-        digits / max(len(raw), 1),          # digit_ratio
-        specials,                           # special_count
-        subdomain_depth,                    # subdomain_depth
-        float(bool(IPV4_RE.match(host))),   # is_ip_host
-        float(tld in SUSPICIOUS_TLDS),      # suspicious_tld
-        float(raw.startswith("https://")),  # is_https
-        float(".apk" in raw),               # has_apk
-        kw_hits,                            # lure_keyword_hits
-        brand_hits,                         # indian_brand_hits
-        _shannon_entropy(host),             # host_entropy
-        _shannon_entropy(path),             # path_entropy
+        len(canon),                                # 0: url_len
+        len(bare_host),                            # 1: host_len
+        len(norm_path),                            # 2: path_len
+        len(query),                                # 3: query_len
+        canon.count("."),                          # 4: dot_count
+        canon.count("-"),                          # 5: dash_count
+        canon.count("_"),                          # 6: underscore_count
+        canon.count("/"),                          # 7: slash_count
+        max(float(canon.count("@")), has_at),      # 8: at_count
+        canon.count("?"),                          # 9: question_count
+        canon.count("="),                          # 10: equal_count
+        digits,                                    # 11: digit_count
+        digits / max(len(canon), 1),               # 12: digit_ratio
+        specials,                                  # 13: special_count
+        subdomain_depth,                           # 14: subdomain_depth
+        float(bool(IPV4_RE.match(bare_host))),     # 15: is_ip_host
+        float(tld in SUSPICIOUS_TLDS),             # 16: suspicious_tld
+        untrusted_brand_hit,                       # 17: untrusted_brand_hit
+        float(".apk" in canon),                    # 18: has_apk
+        kw_hits,                                   # 19: lure_keyword_hits
+        brand_hits,                                # 20: indian_brand_hits
+        _shannon_entropy(bare_host),               # 21: host_entropy
+        _shannon_entropy(norm_path),               # 22: path_entropy
     ]
     return np.array([features], dtype=np.float32)
 
@@ -116,7 +144,7 @@ def _get_model() -> Any:
 
 
 def score_url(url: str) -> dict[str, Any]:
-    """Score a URL with the local lexical HistGradientBoosting model."""
+    """Score a URL with the local scheme-invariant lexical HistGradientBoosting model."""
     model = _get_model()
     if model is None or not str(url or "").strip():
         return {"available": False, "ml_risk_score": None, "ml_prob": None}
@@ -127,31 +155,16 @@ def score_url(url: str) -> dict[str, Any]:
         prob = raw_prob
         calibration = None
 
-        parsed = urlparse("http://" + str(url).strip().lower() if "://" not in str(url) else str(url).strip().lower())
+        raw_in = str(url).strip().lower()
+        parsed = urlparse("http://" + raw_in if "://" not in raw_in else raw_in)
         host = (parsed.hostname or "").rstrip(".")
         bare_host = host[4:] if host.startswith("www.") else host
-        path = parsed.path or ""
         feats = X[0]
-        # Indices from extract_features(): dash_count=5, at_count=8, subdomain_depth=14,
-        # is_ip_host=15, suspicious_tld=16, has_apk=18, lure_keyword_hits=19
-        has_suspicious_lexical = bool(
-            feats[8] > 0 or feats[15] > 0 or feats[16] > 0 or feats[18] > 0 or feats[19] > 0
-        )
 
-        if not has_suspicious_lexical and (
-            bare_host in TRUSTED_EXACT_DOMAINS or any(bare_host.endswith(suf) for suf in TRUSTED_TLDS_OR_SUFFIXES)
-        ):
+        # Official domains & .gov.in/.nic.in/.sbi are trusted unless @ userinfo or .apk is present
+        if is_trusted_official_host(bare_host) and feats[8] == 0 and feats[18] == 0:
             prob = min(raw_prob, 0.08)
             calibration = "trusted_domain_allowlist"
-        elif (
-            not has_suspicious_lexical
-            and feats[20] == 0
-            and feats[5] <= 1
-            and (feats[14] == 0 or host.startswith("www."))
-            and len(path) <= 1
-        ):
-            prob = min(raw_prob, 0.25)
-            calibration = "clean_root_damping"
 
         out = {
             "available": True,

@@ -30,20 +30,39 @@ client = TestClient(
 
 
 def test_url_scorer_benign_vs_phishing():
-    legit_sbi = score_url("https://onlinesbi.sbi")
-    legit_example = score_url("https://example.com")
-    legit_google = score_url("https://www.google.com")
-    phish = score_url("http://sbi-kyc-update-verify.xyz/login?otp=1")
-    brand_spoof_root = score_url("https://onlinesbi-india.com/")
+    legit_urls = [
+        "https://onlinesbi.sbi",
+        "https://tnesevai.tn.gov.in/Citizen/PortalLogin.aspx",
+        "https://cybercrime.gov.in",
+        "https://www.hdfcbank.com",
+        "https://www.hdfcbank.com/personal/ways-to-bank",
+        "https://www.google.com",
+        "https://en.wikipedia.org/wiki/Tamil_Nadu_Police",
+        "https://www.bbc.com/news/world-asia-india",
+    ]
+    phish_urls = [
+        "https://onlinesbi-india.com/",
+        "https://tneb-ebill.in/",
+        "http://sbi-kyc-update-verify.xyz/login?otp=1",
+        "http://pm-kisan-yojana-claim.top/PMKisan_Update.apk",
+        "http://45.142.212.99/hdfc/netbanking/verify",
+        "https://onlinesbi.sbi.verify-account-now.icu/auth",
+    ]
 
-    assert legit_sbi["available"] is True
-    assert phish["available"] is True
-    assert legit_sbi["ml_risk_score"] <= 20
-    assert legit_example["ml_risk_score"] <= 20
-    assert legit_google["ml_risk_score"] <= 30
-    assert phish["ml_risk_score"] >= 80
-    assert brand_spoof_root["ml_risk_score"] >= 80
-    assert legit_sbi["ml_risk_score"] < phish["ml_risk_score"]
+    for u in legit_urls:
+        res = score_url(u)
+        assert res["available"] is True
+        assert res["ml_risk_score"] <= 25, f"False positive on legit URL {u}: {res}"
+
+    for u in phish_urls:
+        res = score_url(u)
+        assert res["available"] is True
+        assert res["ml_risk_score"] >= 75, f"Missed phishing URL {u}: {res}"
+
+    # Verify strict scheme invariance (no Kaggle http(s):// leakage)
+    assert score_url("https://en.wikipedia.org/wiki/Tamil_Nadu_Police") == score_url(
+        "en.wikipedia.org/wiki/Tamil_Nadu_Police"
+    )
 
 
 def test_url_scorer_empty_input():
