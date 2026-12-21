@@ -2,6 +2,7 @@ use crate::error::{KavalanError, Result};
 use crate::intel::url_guard::parse_http_url;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -15,6 +16,15 @@ pub fn is_loopback_endpoint(endpoint: &str) -> bool {
         Ok(parsed) => matches!(parsed.host.as_str(), "127.0.0.1" | "localhost" | "::1"),
         Err(_) => false,
     }
+}
+
+pub fn validate_loopback_endpoint(endpoint: &str) -> Result<String> {
+    if !is_loopback_endpoint(endpoint) {
+        return Err(KavalanError::Ollama(format!(
+            "Refusing non-loopback Ollama endpoint '{endpoint}'; local loopback (127.0.0.1) is mandatory"
+        )));
+    }
+    Ok(endpoint.trim_end_matches('/').to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +82,80 @@ struct OllamaResponse {
     response: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct OllamaChatRequest<'a> {
+    model: &'a str,
+    messages: &'a [ChatMessage],
+    stream: bool,
+    think: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Value>>,
+    keep_alive: &'a str,
+    options: OllamaOptions,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OllamaChatApiResponse {
+    message: OllamaChatApiMessage,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OllamaChatApiMessage {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    tool_calls: Vec<OllamaToolCallRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OllamaToolCallRaw {
+    function: OllamaToolFunctionRaw,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OllamaToolFunctionRaw {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectUrlToolCall {
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatTurnResult {
+    pub content: String,
+    pub inspect_url_call: Option<InspectUrlToolCall>,
+}
+
+pub fn inspect_url_tool_definition() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "inspect_url",
+            "description": "Request passive read-only inspection of a single suspect http/https URL. Requires explicit officer Allow-once approval before any network request occurs. Never pass complaint text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Exact http:// or https:// URL to inspect"
+                    }
+                },
+                "required": ["url"]
+            }
+        }
+    })
+}
+
 pub struct OllamaClient {
     config: OllamaConfig,
     http: Client,
@@ -79,12 +163,8 @@ pub struct OllamaClient {
 
 impl OllamaClient {
     pub fn new() -> Result<Self> {
-        let config = OllamaConfig::default();
-        if !is_loopback_endpoint(&config.endpoint) {
-            return Err(KavalanError::Ollama(
-                "AGENTS.md §7.1: non-loopback Ollama endpoint refused".into(),
-            ));
-        }
+        let mut config = OllamaConfig::default();
+        config.endpoint = validate_loopback_endpoint(&config.endpoint)?;
         let http = Client::builder()
             .timeout(Duration::from_secs(config.timeout_secs))
             .build()
@@ -93,6 +173,16 @@ impl OllamaClient {
     }
 
     #[allow(dead_code)]
+    pub fn with_endpoint(endpoint: &str) -> Result<Self> {
+        let mut config = OllamaConfig::default();
+        config.endpoint = validate_loopback_endpoint(endpoint)?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(config.timeout_secs))
+            .build()
+            .map_err(|e| KavalanError::Ollama(format!("failed to build HTTP client: {e}")))?;
+        Ok(Self { config, http })
+    }
+
     pub fn generate_json(&self, prompt: &str, schema: Option<&str>) -> Result<String> {
         self.generate_with_system(None, prompt, schema)
     }
@@ -103,19 +193,14 @@ impl OllamaClient {
         prompt: &str,
         schema: Option<&str>,
     ) -> Result<String> {
-        if !is_loopback_endpoint(&self.config.endpoint) {
-            return Err(KavalanError::Ollama(
-                "AGENTS.md §7.1: non-loopback Ollama endpoint refused".into(),
-            ));
-        }
-        // Serialize through a lock to ensure max 1 concurrent request
+        let endpoint = validate_loopback_endpoint(&self.config.endpoint)?;
         let _guard = OLLAMA_LOCK
             .lock()
             .map_err(|e| KavalanError::Ollama(format!("lock error: {e}")))?;
 
         let mut last_err: Option<KavalanError> = None;
         for attempt in 0..=self.config.max_retries {
-            match self.generate_once(system, prompt, schema) {
+            match self.generate_once(&endpoint, system, prompt, schema) {
                 Ok(resp) => return Ok(resp),
                 Err(e) => {
                     last_err = Some(e);
@@ -128,13 +213,68 @@ impl OllamaClient {
         Err(last_err.unwrap_or_else(|| KavalanError::Ollama("unknown error".into())))
     }
 
+    /// Calls local Ollama /api/chat.
+    /// `allow_tools` MUST be `false` on any turn that reads untrusted website content.
+    pub fn chat_with_optional_tools(
+        &self,
+        messages: &[ChatMessage],
+        allow_tools: bool,
+    ) -> Result<ChatTurnResult> {
+        let _guard = OLLAMA_LOCK
+            .lock()
+            .map_err(|e| KavalanError::Ollama(format!("lock error: {e}")))?;
+
+        let endpoint = validate_loopback_endpoint(&self.config.endpoint)?;
+        let url = format!("{endpoint}/api/chat");
+        let tools = if allow_tools {
+            Some(vec![inspect_url_tool_definition()])
+        } else {
+            None
+        };
+
+        let req = OllamaChatRequest {
+            model: &self.config.model,
+            messages,
+            stream: false,
+            think: false,
+            tools,
+            keep_alive: &self.config.keep_alive,
+            options: OllamaOptions {
+                temperature: self.config.temperature,
+                seed: self.config.seed,
+                num_ctx: self.config.num_ctx,
+            },
+        };
+
+        let resp: OllamaChatApiResponse = self
+            .http
+            .post(&url)
+            .json(&req)
+            .send()
+            .map_err(|e| KavalanError::Ollama(format!("chat request failed (is Ollama running?): {e}")))?
+            .json()
+            .map_err(|e| KavalanError::Ollama(format!("chat response parse failed: {e}")))?;
+
+        let inspect_url_call = if allow_tools {
+            extract_inspect_url_call(&resp.message.tool_calls)
+        } else {
+            None
+        };
+
+        Ok(ChatTurnResult {
+            content: resp.message.content,
+            inspect_url_call,
+        })
+    }
+
     fn generate_once(
         &self,
+        endpoint: &str,
         system: Option<&str>,
         prompt: &str,
         schema: Option<&str>,
     ) -> Result<String> {
-        let url = format!("{}/api/generate", self.config.endpoint);
+        let url = format!("{endpoint}/api/generate");
         let req = OllamaRequest {
             model: &self.config.model,
             system,
@@ -165,12 +305,33 @@ impl OllamaClient {
 
     #[allow(dead_code)]
     pub fn is_available(&self) -> bool {
-        if !is_loopback_endpoint(&self.config.endpoint) {
+        let Ok(endpoint) = validate_loopback_endpoint(&self.config.endpoint) else {
             return false;
-        }
-        let url = format!("{}/api/tags", self.config.endpoint);
+        };
+        let url = format!("{endpoint}/api/tags");
         self.http.get(&url).send().is_ok()
     }
+}
+
+fn extract_inspect_url_call(tool_calls: &[OllamaToolCallRaw]) -> Option<InspectUrlToolCall> {
+    for tc in tool_calls {
+        if tc.function.name != "inspect_url" {
+            continue;
+        }
+        let args_val = match &tc.function.arguments {
+            Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+            other => other.clone(),
+        };
+        if let Some(url) = args_val.get("url").and_then(|v| v.as_str()) {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                return Some(InspectUrlToolCall {
+                    url: trimmed.to_string(),
+                });
+            }
+        }
+    }
+    None
 }
 
 impl Default for OllamaClient {
@@ -187,7 +348,6 @@ impl Default for OllamaClient {
 
 #[allow(dead_code)]
 pub fn ollama_offline_fallback<T, F: FnOnce() -> T>(_prompt: &str, fallback: F) -> T {
-    // Graceful degradation: if Ollama is unavailable, use the rule-based fallback
     fallback()
 }
 
@@ -196,10 +356,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ollama_endpoint_must_be_loopback() {
-        assert!(is_loopback_endpoint("http://127.0.0.1:11434"));
-        assert!(is_loopback_endpoint("http://localhost:11434"));
-        assert!(!is_loopback_endpoint("https://api.openai.com/v1"));
-        assert!(!is_loopback_endpoint("http://10.0.0.5:11434"));
+    fn refuses_non_loopback_ollama_endpoint() {
+        assert!(validate_loopback_endpoint("http://127.0.0.1:11434").is_ok());
+        assert!(validate_loopback_endpoint("http://localhost:11434").is_ok());
+        assert!(validate_loopback_endpoint("https://api.example.com").is_err());
+        assert!(validate_loopback_endpoint("http://192.168.1.50:11434").is_err());
     }
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -10,9 +11,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import board_agent
@@ -59,6 +60,13 @@ async def verify_kavalan_token(request: Request, call_next):
 
 slots = asyncio.Semaphore(2)
 
+Rank = Literal[
+    "Deputy Inspector General of Police",
+    "Inspector General of Police",
+    "Additional Director General of Police",
+    "Director General of Police",
+]
+
 
 class CaptureRequest(BaseModel):
     url: str = Field(min_length=4, max_length=2048)
@@ -94,6 +102,50 @@ class ContractNoticeRequest(BaseModel):
     output_dir: str | None = None
     issuing_officer: IssuingOfficerInfo | None = None
     compliance_window_hours: int | None = None
+
+
+class SectionONoticeRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    capture_id: str | None = None
+    case_id: str | None = None
+    verified_record: dict | None = None
+    complaint_id: str
+    human_verified: Literal[True]
+    classification: str = Field(min_length=2, max_length=120)
+    website_type: str | None = None
+    unlawful_act: str = Field(min_length=5, max_length=1500)
+    legal_provision: str = ""
+    reviewer_remarks: str = Field(min_length=3, max_length=1500)
+    reviewer_name: str = Field(min_length=2, max_length=120)
+    domain_intel: str = ""
+    intermediary_name: str = ""
+    intermediary_type: str = "Intermediary"
+    intermediary_address: str = ""
+    intermediary_email: str = ""
+    intermediary_portal_url: str = ""
+    officer_name: str = Field(min_length=2, max_length=120)
+    officer_rank: Rank
+    officer_designation: str = Field(min_length=2, max_length=160)
+    officer_unit: str = "Tamil Nadu Police — Cyber Crime Wing"
+    officer_badge: str = ""
+    officer_email: str = ""
+    officer_phone: str = ""
+    prepared_name: str = ""
+    prepared_rank: str = "Inspector of Police"
+    prepared_designation: str = "Investigating Officer"
+    prepared_badge: str = ""
+    prepared_email: str = ""
+    prepared_phone: str = ""
+    compliance_window_hours: str | int = ""
+    preservation_days: str | int = "180"
+    reference_no: str = ""
+    place: str = "Chennai"
+    letterhead_address: str = "Cyber Crime Wing, Office of the DGP, Tamil Nadu Police"
+    confirmed_red_flags: list[str] = []
+    supporting_evidence: list[str] = []
+    template_body: str | None = None
+    output_dir: str | None = None
 
 
 def _check_playwright() -> bool:
@@ -153,7 +205,7 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
             "gateway": gateway_domain,
             "gateway_domain": gateway_domain,
             "beneficiary_visible": bool(upi_ids),
-            "anonymous_indicator": bool("Crypto" in methods or "Gift Card" in methods),
+            "anonymous_indicator": bool("Crypto" in methods or "Gift Card" in methods or "Gift Cards" in methods),
             "suspicious_indicator": suspicious,
             "illegal_gateway_indicator": illegal_ind,
             "upi_ids": upi_ids,
@@ -347,10 +399,32 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
     return {"file_path": file_path, **res}
 
 
+def _render_section_o_notice(body: SectionONoticeRequest) -> dict[str, Any]:
+    if body.verified_record is not None:
+        rec = dict(body.verified_record)
+    elif body.capture_id:
+        safe_cid = Path(body.capture_id).name
+        p = _ensure_confined_path(cap.DATA_DIR / "captures" / safe_cid / "record.json")
+        if not p.is_file():
+            raise HTTPException(404, "Capture record not found")
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    else:
+        raise HTTPException(422, "Provide capture_id or verified_record")
+
+    if rec.get("screenshot_path"):
+        rec["screenshot_path"] = str(_ensure_confined_path(rec["screenshot_path"]))
+    out_dir = _ensure_confined_path(body.output_dir) if body.output_dir else (cap.DATA_DIR / "notices").resolve()
+    return notice_gen.generate(rec, body.model_dump(), output_dir=out_dir)
+
+
 @app.post("/notice")
-def notice_endpoint(body: ContractNoticeRequest):
+def notice_endpoint(payload: dict[str, Any] = Body(...)):
     try:
-        return _render_contract_notice(body)
+        if "case" in payload:
+            req = ContractNoticeRequest.model_validate(payload)
+            return _render_contract_notice(req)
+        req_o = SectionONoticeRequest.model_validate(payload)
+        return _render_section_o_notice(req_o)
     except notice_gen.NoticeError as e:
         return JSONResponse(
             status_code=e.status,
@@ -363,11 +437,18 @@ def notice_endpoint(body: ContractNoticeRequest):
             status_code=404,
             content={"error": {"code": "EVIDENCE_FILE_MISSING", "message": str(e), "details": {}}},
         )
-    except ValueError as e:
-        return JSONResponse(
-            status_code=422,
-            content={"error": {"code": "VALIDATION_ERROR", "message": str(e), "details": {}}},
-        )
+    except Exception as e:
+        if e.__class__.__name__ == "ValidationError":
+            return JSONResponse(
+                status_code=422,
+                content={"error": {"code": "VALIDATION_ERROR", "message": str(e), "details": {}}},
+            )
+        if isinstance(e, ValueError):
+            return JSONResponse(
+                status_code=422,
+                content={"error": {"code": "VALIDATION_ERROR", "message": str(e), "details": {}}},
+            )
+        raise
 
 
 if __name__ == "__main__":

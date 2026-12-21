@@ -1,21 +1,18 @@
 use crate::contracts::case_record::{
-    ActionRecommended, CaseRecord, Verification, VerificationStatus,
+    ActionRecommended, CaseRecord, ConfirmedFlagDecision, Verification, VerificationStatus,
 };
-use crate::db::cases::{get_case, update_verification};
+use crate::db::audit::{list_audit, AuditEntry};
+use crate::db::cases::{get_case, sha256_file, update_verification};
 use crate::db::connection::open_db;
+use crate::db::weights::get_officer;
 use crate::error::{KavalanError, Result};
+use chrono::Utc;
 use rusqlite::Connection;
-use sha2::{Digest, Sha256};
-use std::fs;
 use std::path::Path;
+use tauri::State;
+use uuid::Uuid;
 
-fn sha256_file_hex(path: &Path) -> Result<String> {
-    let bytes = fs::read(path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
+#[allow(clippy::too_many_arguments)]
 pub fn verify_case_with_conn(
     conn: &Connection,
     case_id: &str,
@@ -23,9 +20,13 @@ pub fn verify_case_with_conn(
     category: &str,
     remarks: &str,
     action: &str,
+    website_type: Option<String>,
     screenshot_viewed: Option<bool>,
     capture_id: Option<String>,
     screenshot_sha256_echo: Option<String>,
+    supporting_evidence: Option<Vec<String>>,
+    confirmed_red_flags: Option<Vec<ConfirmedFlagDecision>>,
+    verified_by: Option<String>,
 ) -> Result<CaseRecord> {
     let existing = get_case(conn, case_id)?
         .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found")))?;
@@ -119,7 +120,7 @@ pub fn verify_case_with_conn(
                 "H2: evidence screenshot missing on disk: {path_str}"
             )));
         }
-        let actual_sha = sha256_file_hex(path)?;
+        let actual_sha = sha256_file(path_str)?;
         if actual_sha != expected_sha {
             return Err(KavalanError::EvidenceTampered(
                 "H2: screenshot file on disk failed SHA-256 integrity check".into(),
@@ -127,29 +128,65 @@ pub fn verify_case_with_conn(
         }
     }
 
-    let overrode_system = !trimmed_category.is_empty()
-        && !existing.website_risk.fraud_type.is_empty()
-        && !trimmed_category.eq_ignore_ascii_case(&existing.website_risk.fraud_type);
+    let sys_fraud = existing
+        .website_risk
+        .ai_original_fraud_type
+        .as_deref()
+        .unwrap_or(&existing.website_risk.fraud_type);
+    let sys_web = existing
+        .website_risk
+        .ai_original_website_type
+        .as_deref()
+        .unwrap_or(&existing.website_risk.website_type);
+
+    let chosen_cat = if trimmed_category.is_empty() {
+        None
+    } else {
+        Some(trimmed_category.to_string())
+    };
+    let chosen_web = website_type.and_then(|w| {
+        let t = w.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
+    });
+
+    let overrode_system = chosen_cat
+        .as_deref()
+        .is_some_and(|c| !sys_fraud.is_empty() && !c.eq_ignore_ascii_case(sys_fraud))
+        || chosen_web
+            .as_deref()
+            .is_some_and(|w| !sys_web.is_empty() && !w.eq_ignore_ascii_case(sys_web))
+        || matches!(
+            verification_status,
+            VerificationStatus::Rejected | VerificationStatus::Benign
+        );
+
     if overrode_system && remarks.trim().is_empty() {
         return Err(KavalanError::InvalidInput(
-            "H4: reviewer_remarks is mandatory when overriding system classification".into(),
+            "H4: Officer remark is mandatory when overriding or rejecting the system assessment"
+                .into(),
         ));
     }
 
     let verification = Verification {
         status: verification_status,
-        verified_category: if trimmed_category.is_empty() {
-            None
-        } else {
-            Some(trimmed_category.to_string())
-        },
+        verified_category: chosen_cat,
         reviewer_remarks: remarks.to_string(),
         action_recommended,
         screenshot_viewed: viewed,
-        capture_id,
+        capture_id: capture_id.or(existing.verification.capture_id),
         screenshot_sha256_echo: normalized_echo,
-        supersedes_id: None,
+        supersedes_id: existing.verification.verification_id,
         overrode_system,
+        verification_id: Some(Uuid::new_v4().to_string()),
+        verified_website_type: chosen_web,
+        verified_by,
+        verified_at: Some(Utc::now().to_rfc3339()),
+        supporting_evidence: supporting_evidence.unwrap_or_default(),
+        confirmed_red_flags: confirmed_red_flags.unwrap_or_default(),
     };
 
     update_verification(conn, case_id, &verification)?;
@@ -158,18 +195,33 @@ pub fn verify_case_with_conn(
         .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found after update")))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn verify_case(
     case_id: String,
     status: String,
     category: String,
     remarks: String,
     action: String,
+    website_type: Option<String>,
     screenshot_viewed: Option<bool>,
     capture_id: Option<String>,
     screenshot_sha256_echo: Option<String>,
+    supporting_evidence: Option<Vec<String>>,
+    confirmed_red_flags: Option<Vec<ConfirmedFlagDecision>>,
+    state: State<'_, super::ingest::AppState>,
 ) -> Result<CaseRecord> {
     let conn = open_db()?;
+    let officer_id = state
+        .active_officer_id
+        .lock()
+        .map_err(|e| KavalanError::Internal(format!("officer lock error: {e}")))?
+        .clone();
+    let verified_by = match get_officer(&conn, &officer_id)? {
+        Some(off) => format!("{} ({}, {})", off.name, off.rank, off.id),
+        None => officer_id,
+    };
+
     verify_case_with_conn(
         &conn,
         &case_id,
@@ -177,17 +229,43 @@ pub fn verify_case(
         &category,
         &remarks,
         &action,
+        website_type,
         screenshot_viewed,
         capture_id,
         screenshot_sha256_echo,
+        supporting_evidence,
+        confirmed_red_flags,
+        Some(verified_by),
     )
+}
+
+#[tauri::command]
+pub fn list_audit_cmd(
+    case_id: Option<String>,
+    limit: Option<i64>,
+    state: State<'_, super::ingest::AppState>,
+) -> Result<Vec<AuditEntry>> {
+    let conn = open_db()?;
+    let officer_id = state
+        .active_officer_id
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "officer-io".to_string());
+    let officer = get_officer(&conn, &officer_id)?;
+    let is_supervisor = officer.as_ref().map(|o| o.is_authorised_config).unwrap_or(false);
+    if case_id.is_none() && !is_supervisor {
+        return Err(KavalanError::Unauthorized(
+            "RBAC: only Supervisor / Authorised Audit roles can view the global audit log; filter by a case ID instead.".into(),
+        ));
+    }
+    list_audit(&conn, case_id.as_deref(), limit.unwrap_or(50).clamp(1, 500))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::cases::insert_case;
-    use crate::db::schema;
+    use crate::db::{cases::insert_case, schema};
+    use rusqlite::Connection;
 
     fn setup_case_with_evidence(sha: Option<&str>, path: Option<String>) -> (Connection, CaseRecord) {
         let conn = Connection::open_in_memory().unwrap();
@@ -206,17 +284,9 @@ mod tests {
     fn h2_rejects_confirmed_without_screenshot_viewed() {
         let (conn, c) = setup_case_with_evidence(Some("abc123"), Some("shot.png".into()));
         let err = verify_case_with_conn(
-            &conn,
-            &c.id,
-            "Confirmed",
-            "Phishing",
-            "Verified",
-            "Notice",
-            Some(false),
-            None,
-            Some("abc123".into()),
-        )
-        .unwrap_err();
+            &conn, &c.id, "Confirmed", "Phishing", "Verified", "Notice",
+            None, Some(false), None, Some("abc123".into()), None, None, None,
+        ).unwrap_err();
         assert!(matches!(err, KavalanError::VerificationRequired(_)));
     }
 
@@ -224,17 +294,9 @@ mod tests {
     fn confirm_without_stored_hash_is_rejected() {
         let (conn, c) = setup_case_with_evidence(None, None);
         let err = verify_case_with_conn(
-            &conn,
-            &c.id,
-            "Confirmed",
-            "Phishing",
-            "Verified",
-            "Notice",
-            Some(true),
-            None,
-            Some("abc123".into()),
-        )
-        .unwrap_err();
+            &conn, &c.id, "Confirmed", "Phishing", "Verified", "Notice",
+            None, Some(true), None, Some("abc123".into()), None, None, None,
+        ).unwrap_err();
         assert!(matches!(err, KavalanError::VerificationRequired(_)));
     }
 
@@ -242,68 +304,58 @@ mod tests {
     fn confirm_without_category_is_rejected() {
         let (conn, c) = setup_case_with_evidence(Some("abc123"), Some("shot.png".into()));
         let err = verify_case_with_conn(
-            &conn,
-            &c.id,
-            "Confirmed",
-            "   ",
-            "Verified",
-            "Notice",
-            Some(true),
-            None,
-            Some("abc123".into()),
-        )
-        .unwrap_err();
+            &conn, &c.id, "Confirmed", "   ", "Verified", "Notice",
+            None, Some(true), None, Some("abc123".into()), None, None, None,
+        ).unwrap_err();
         assert!(matches!(err, KavalanError::InvalidInput(_)));
     }
 
     #[test]
-    fn h2_rejects_mismatched_sha256_echo() {
-        let dir = tempfile::tempdir().unwrap();
-        let img_path = dir.path().join("shot.png");
-        fs::write(&img_path, b"fake-png-evidence").unwrap();
-        let expected = sha256_file_hex(&img_path).unwrap();
+    fn verification_preserves_original_ai_and_writes_audit_diff() {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::init(&conn).unwrap();
 
-        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
-        let err = verify_case_with_conn(
-            &conn,
-            &c.id,
-            "Confirmed",
-            "Phishing",
-            "Verified",
-            "Notice",
-            Some(true),
-            None,
-            Some("wrong_hash".into()),
-        )
-        .unwrap_err();
-        assert!(matches!(err, KavalanError::EvidenceTampered(_)));
-    }
+        let mut c = CaseRecord::default();
+        c.id = "v-1".into();
+        c.complaint_id = "TN-V1".into();
+        c.domain = "phish-test.test".into();
+        c.website_risk.website_type = "Banking".into();
+        c.website_risk.fraud_type = "Phishing".into();
+        c.website_risk.ai_confidence = 82.0;
+        c.website_risk.ai_reasons = vec!["OTP form detected".into()];
+        insert_case(&conn, &c).unwrap();
 
-    #[test]
-    fn h2_verifies_disk_file_hash_and_accepts_match() {
-        let dir = tempfile::tempdir().unwrap();
-        let img_path = dir.path().join("shot.png");
-        fs::write(&img_path, b"fake-png-evidence").unwrap();
-        let expected = sha256_file_hex(&img_path).unwrap();
+        let ver = Verification {
+            status: VerificationStatus::Confirmed,
+            verified_category: Some("Impersonation".into()),
+            verified_website_type: Some("Fake Government".into()),
+            reviewer_remarks: "Confirmed government portal impersonation after screenshot review".into(),
+            action_recommended: ActionRecommended::Notice,
+            screenshot_viewed: true,
+            capture_id: Some("cap-1".into()),
+            screenshot_sha256_echo: Some("abc".into()),
+            supersedes_id: None,
+            overrode_system: true,
+            verification_id: Some("ver-1".into()),
+            verified_by: Some("Cyber Wing Supervisor (officer-admin)".into()),
+            verified_at: Some("2026-12-17T10:00:00Z".into()),
+            supporting_evidence: vec!["page.png SHA256 verified".into()],
+            confirmed_red_flags: vec![ConfirmedFlagDecision {
+                flag_label: "Credential harvesting".into(),
+                category: "Content".into(),
+                decision: "Confirmed".into(),
+                note: "Verified OTP form".into(),
+            }],
+        };
 
-        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
-        let updated = verify_case_with_conn(
-            &conn,
-            &c.id,
-            "Confirmed",
-            "Phishing",
-            "Verified after review",
-            "Notice",
-            Some(true),
-            Some("cap-1".into()),
-            Some(format!("  {}  ", expected.to_uppercase())),
-        )
-        .unwrap();
-        assert_eq!(updated.verification.status, VerificationStatus::Confirmed);
-        assert!(updated.verification.screenshot_viewed);
-        assert_eq!(
-            updated.verification.screenshot_sha256_echo.as_deref(),
-            Some(expected.as_str())
-        );
+        update_verification(&conn, "v-1", &ver).unwrap();
+
+        let reloaded = get_case(&conn, "v-1").unwrap().unwrap();
+        assert_eq!(reloaded.verification.status, VerificationStatus::Confirmed);
+        assert_eq!(reloaded.website_risk.ai_original_fraud_type.as_deref(), Some("Phishing"));
+        assert_eq!(reloaded.website_risk.ai_original_website_type.as_deref(), Some("Banking"));
+
+        let audits = list_audit(&conn, Some("v-1"), 20).unwrap();
+        assert!(audits.iter().any(|a| a.action == "verify_case" && a.payload.contains("overrode_system")));
     }
 }

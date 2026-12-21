@@ -3,6 +3,66 @@ use serde::{Deserialize, Serialize};
 /// Contract version (SemVer). Bumped on any change to docs/CONTRACTS.md.
 pub const CONTRACT_VERSION: &str = "1.0.0";
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BlacklistHit {
+    pub indicator: String,
+    pub indicator_type: String,
+    pub source: String,
+    pub matched_at: String,
+    pub reason: String,
+    pub category: String,
+    pub source_reliability: String,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PriorComplaintMatch {
+    pub case_id: String,
+    pub complaint_id: String,
+    pub domain: String,
+    pub matched_on: String,
+    pub verification_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PriorActionMatch {
+    pub case_id: String,
+    pub complaint_id: String,
+    pub action: String,
+    pub status: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlacklistIntel {
+    pub status: BlacklistStatus,
+    pub is_indicator_only: bool,
+    #[serde(default)]
+    pub checked_at: Option<String>,
+    #[serde(default)]
+    pub error_detail: Option<String>,
+    #[serde(default)]
+    pub matches: Vec<BlacklistHit>,
+    #[serde(default)]
+    pub previous_complaints: Vec<PriorComplaintMatch>,
+    #[serde(default)]
+    pub previous_actions: Vec<PriorActionMatch>,
+}
+
+impl Default for BlacklistIntel {
+    fn default() -> Self {
+        Self {
+            status: BlacklistStatus::Unknown,
+            is_indicator_only: true,
+            checked_at: None,
+            error_detail: None,
+            matches: Vec::new(),
+            previous_complaints: Vec::new(),
+            previous_actions: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaseRecord {
     pub id: String,
@@ -14,6 +74,10 @@ pub struct CaseRecord {
     pub intel_status: IntelStatus,
     pub blacklist_status: BlacklistStatus,
     pub blacklist_source: Option<String>,
+    #[serde(default)]
+    pub blacklist_intel: BlacklistIntel,
+    #[serde(default)]
+    pub complaint_summary: Option<String>,
     pub capture: Capture,
     pub domain_intel: DomainIntel,
     pub payment_intel: PaymentIntel,
@@ -58,6 +122,70 @@ pub enum BlacklistStatus {
     Unknown,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PageContacts {
+    #[serde(default)]
+    pub emails: Vec<String>,
+    #[serde(default)]
+    pub phones: Vec<String>,
+    #[serde(default)]
+    pub telegram: Vec<String>,
+    #[serde(default)]
+    pub whatsapp: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PageSignals {
+    #[serde(default)]
+    pub has_login_form: bool,
+    #[serde(default)]
+    pub has_registration_form: bool,
+    #[serde(default)]
+    pub has_payment_page: bool,
+    #[serde(default)]
+    pub contacts: PageContacts,
+    #[serde(default)]
+    pub suspicious_claims: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HtmlMetaTag {
+    pub name: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HtmlMetadata {
+    #[serde(default)]
+    pub lang: Option<String>,
+    #[serde(default)]
+    pub meta_description: Option<String>,
+    #[serde(default)]
+    pub meta_keywords: Option<String>,
+    #[serde(default)]
+    pub canonical_url: Option<String>,
+    #[serde(default)]
+    pub generator: Option<String>,
+    #[serde(default)]
+    pub og_title: Option<String>,
+    #[serde(default)]
+    pub og_site_name: Option<String>,
+    #[serde(default)]
+    pub external_script_domains: Vec<String>,
+    #[serde(default)]
+    pub form_actions: Vec<String>,
+    #[serde(default)]
+    pub meta_tags: Vec<HtmlMetaTag>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EvidenceFileHash {
+    pub file_kind: String,
+    pub file_path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Capture {
     pub status: CaptureStatus,
@@ -67,6 +195,20 @@ pub struct Capture {
     pub page_title: Option<String>,
     pub visible_text_excerpt: Option<String>,
     pub captured_at: Option<String>,
+    #[serde(default)]
+    pub redirect_chain: Vec<String>,
+    #[serde(default)]
+    pub error_detail: Option<String>,
+    #[serde(default)]
+    pub page_signals: PageSignals,
+    #[serde(default)]
+    pub html_metadata: HtmlMetadata,
+    #[serde(default)]
+    pub qr_image_sha256: Option<String>,
+    #[serde(default)]
+    pub file_hashes: Vec<EvidenceFileHash>,
+    #[serde(default)]
+    pub intelligence_source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -84,6 +226,22 @@ pub enum CaptureStatus {
     Suspended,
     #[serde(rename = "Access Denied", alias = "AccessDenied")]
     AccessDenied,
+    #[serde(rename = "Page Unavailable", alias = "PageUnavailable")]
+    PageUnavailable,
+    #[serde(rename = "Private Profile", alias = "PrivateProfile")]
+    PrivateProfile,
+    #[serde(rename = "Domain Expired", alias = "DomainExpired")]
+    DomainExpired,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HistoricalSnapshotSummary {
+    pub source: String,
+    pub captured_at: String,
+    #[serde(default)]
+    pub resolved_ips: Vec<String>,
+    #[serde(default)]
+    pub registrar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +257,38 @@ pub struct DomainIntel {
     pub asn: Option<String>,
     pub ssl_issuer: Option<String>,
     pub ssl_valid_to: Option<String>,
+    #[serde(default)]
+    pub domain_status: Vec<String>,
+    #[serde(default)]
+    pub abuse_emails: Vec<String>,
+    #[serde(default)]
+    pub legal_contact_emails: Vec<String>,
+    #[serde(default)]
+    pub registration_details: Option<String>,
+    #[serde(default)]
+    pub aaaa_records: Vec<String>,
+    #[serde(default)]
+    pub cname_records: Vec<String>,
+    #[serde(default)]
+    pub txt_records: Vec<String>,
+    #[serde(default)]
+    pub cdn_proxy: Option<String>,
+    #[serde(default)]
+    pub ssl_subject: Option<String>,
+    #[serde(default)]
+    pub ssl_valid_from: Option<String>,
+    #[serde(default)]
+    pub ssl_san: Vec<String>,
+    #[serde(default)]
+    pub historical_snapshots: Vec<HistoricalSnapshotSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PaymentEvidenceItem {
+    pub method: String,
+    pub text: String,
+    pub element_or_image: String,
+    pub page_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +304,14 @@ pub struct PaymentIntel {
     pub qr_image_path: Option<String>,
     pub payment_red_flags: Vec<PaymentRedFlag>,
     pub payment_risk_score: f64,
+    #[serde(default)]
+    pub qr_payloads: Vec<String>,
+    #[serde(default)]
+    pub payment_evidence: Vec<PaymentEvidenceItem>,
+    #[serde(default)]
+    pub payment_applicable_criteria: Vec<String>,
+    #[serde(default)]
+    pub payment_excluded_criteria: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -140,6 +338,28 @@ pub struct WebsiteRisk {
     pub website_red_flags: Vec<WebsiteRedFlag>,
     pub red_flag_percentage: f64,
     pub risk_level: RiskLevel,
+    #[serde(default)]
+    pub flag_count: usize,
+    #[serde(default)]
+    pub applicable_criteria: Vec<String>,
+    #[serde(default)]
+    pub excluded_criteria: Vec<String>,
+    #[serde(default)]
+    pub weighted_score: f64,
+    #[serde(default)]
+    pub max_applicable_weight: f64,
+    #[serde(default)]
+    pub ai_reasons: Vec<String>,
+    #[serde(default)]
+    pub classification_source: String,
+    #[serde(default)]
+    pub ai_original_website_type: Option<String>,
+    #[serde(default)]
+    pub ai_original_fraud_type: Option<String>,
+    #[serde(default)]
+    pub ai_original_confidence: Option<f64>,
+    #[serde(default)]
+    pub ai_original_reasons: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,10 +388,20 @@ pub enum RiskLevel {
     Critical,
 }
 
+fn default_link_strength() -> String {
+    "Medium".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelatedDomain {
     pub domain: String,
     pub relation_type: RelationType,
+    #[serde(default = "default_link_strength")]
+    pub strength: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub matched_value: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -182,11 +412,26 @@ pub enum RelationType {
     SharedNs,
     #[serde(rename = "Shared SSL", alias = "SharedSsl")]
     SharedSsl,
+    #[serde(rename = "Registration Pattern", alias = "RegistrationPattern")]
+    RegistrationPattern,
     Redirect,
     #[serde(rename = "Shared UPI", alias = "SharedUpI", alias = "SharedUpi")]
     SharedUpI,
+    #[serde(rename = "Page Reference", alias = "PageReference")]
+    PageReference,
+    #[serde(rename = "Historical Overlap", alias = "HistoricalOverlap")]
+    HistoricalOverlap,
     #[serde(rename = "Look-alike", alias = "LookAlike")]
     LookAlike,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ConfirmedFlagDecision {
+    pub flag_label: String,
+    pub category: String,
+    pub decision: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +445,18 @@ pub struct Verification {
     pub screenshot_sha256_echo: Option<String>,
     pub supersedes_id: Option<String>,
     pub overrode_system: bool,
+    #[serde(default)]
+    pub verification_id: Option<String>,
+    #[serde(default)]
+    pub verified_website_type: Option<String>,
+    #[serde(default)]
+    pub verified_by: Option<String>,
+    #[serde(default)]
+    pub verified_at: Option<String>,
+    #[serde(default)]
+    pub supporting_evidence: Vec<String>,
+    #[serde(default)]
+    pub confirmed_red_flags: Vec<ConfirmedFlagDecision>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -234,6 +491,8 @@ impl Default for CaseRecord {
             intel_status: IntelStatus::New,
             blacklist_status: BlacklistStatus::Unknown,
             blacklist_source: None,
+            blacklist_intel: BlacklistIntel::default(),
+            complaint_summary: None,
             capture: Capture::default(),
             domain_intel: DomainIntel::default(),
             payment_intel: PaymentIntel::default(),
@@ -269,6 +528,13 @@ impl Default for Capture {
             page_title: None,
             visible_text_excerpt: None,
             captured_at: None,
+            redirect_chain: Vec::new(),
+            error_detail: None,
+            page_signals: PageSignals::default(),
+            html_metadata: HtmlMetadata::default(),
+            qr_image_sha256: None,
+            file_hashes: Vec::new(),
+            intelligence_source: String::new(),
         }
     }
 }
@@ -287,6 +553,18 @@ impl Default for DomainIntel {
             asn: None,
             ssl_issuer: None,
             ssl_valid_to: None,
+            domain_status: Vec::new(),
+            abuse_emails: Vec::new(),
+            legal_contact_emails: Vec::new(),
+            registration_details: None,
+            aaaa_records: Vec::new(),
+            cname_records: Vec::new(),
+            txt_records: Vec::new(),
+            cdn_proxy: None,
+            ssl_subject: None,
+            ssl_valid_from: None,
+            ssl_san: Vec::new(),
+            historical_snapshots: Vec::new(),
         }
     }
 }
@@ -305,6 +583,10 @@ impl Default for PaymentIntel {
             qr_image_path: None,
             payment_red_flags: Vec::new(),
             payment_risk_score: 0.0,
+            qr_payloads: Vec::new(),
+            payment_evidence: Vec::new(),
+            payment_applicable_criteria: Vec::new(),
+            payment_excluded_criteria: Vec::new(),
         }
     }
 }
@@ -318,6 +600,17 @@ impl Default for WebsiteRisk {
             website_red_flags: Vec::new(),
             red_flag_percentage: 0.0,
             risk_level: RiskLevel::Low,
+            flag_count: 0,
+            applicable_criteria: Vec::new(),
+            excluded_criteria: Vec::new(),
+            weighted_score: 0.0,
+            max_applicable_weight: 0.0,
+            ai_reasons: Vec::new(),
+            classification_source: "RULE".to_string(),
+            ai_original_website_type: None,
+            ai_original_fraud_type: None,
+            ai_original_confidence: None,
+            ai_original_reasons: Vec::new(),
         }
     }
 }
@@ -334,6 +627,12 @@ impl Default for Verification {
             screenshot_sha256_echo: None,
             supersedes_id: None,
             overrode_system: false,
+            verification_id: None,
+            verified_website_type: None,
+            verified_by: None,
+            verified_at: None,
+            supporting_evidence: Vec::new(),
+            confirmed_red_flags: Vec::new(),
         }
     }
 }

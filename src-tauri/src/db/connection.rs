@@ -42,13 +42,13 @@ pub fn open_db() -> Result<Connection> {
 fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
     // Seed default TN Police Cyber Crime Wing issuing authority (DIG) & IO for H5 readiness
     conn.execute(
-        "INSERT OR IGNORE INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
-         VALUES ('off-dig-ccw', 'Dr. K. Karthikeyan, IPS', 'DIG', 'Deputy Inspector General of Police, Cyber Crime Wing', 1, 1)",
+        "INSERT OR IGNORE INTO officers (id, name, rank, rank_code, role, designation, is_authorised_config, is_issuing_authority, active)
+         VALUES ('off-dig-ccw', 'Dr. K. Karthikeyan, IPS', 'Deputy Inspector General of Police', 'DIG', 'Supervisor', 'Deputy Inspector General of Police, Cyber Crime Wing', 1, 1, 1)",
         [],
     )?;
     conn.execute(
-        "INSERT OR IGNORE INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
-         VALUES ('off-io-ccw', 'Inspector S. Meenakshi', 'INSPECTOR', 'Investigating Officer, Cyber Crime Wing', 0, 1)",
+        "INSERT OR IGNORE INTO officers (id, name, rank, rank_code, role, designation, is_authorised_config, is_issuing_authority, active)
+         VALUES ('off-io-ccw', 'Inspector S. Meenakshi', 'Inspector of Police', 'INSPECTOR', 'Investigator', 'Investigating Officer, Cyber Crime Wing', 0, 0, 1)",
         [],
     )?;
 
@@ -91,6 +91,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 page_title: Some("TNEB Quick Bill Disconnect Notice — Pay Immediately".into()),
                 visible_text_excerpt: Some("Electricity service disconnection in 2 hours. Pay via UPI QR immediately.".into()),
                 captured_at: Some("2026-12-20T09:00:00Z".into()),
+                ..Default::default()
             },
             domain_intel: DomainIntel {
                 registrar: Some("Synthetic Registrar Ltd".into()),
@@ -136,6 +137,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 ],
                 red_flag_percentage: 91.0,
                 risk_level: RiskLevel::Critical,
+                ..Default::default()
             },
             related_domains: vec![RelatedDomain {
                 domain: "tneb-bill-alert.test".into(),
@@ -169,6 +171,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 page_title: Some("Apex Quant VIP — Guaranteed 300% Monthly Returns".into()),
                 visible_text_excerpt: Some("Join Telegram VIP trading desk for guaranteed daily USDT profit.".into()),
                 captured_at: Some("2026-12-20T09:05:00Z".into()),
+                ..Default::default()
             },
             domain_intel: DomainIntel {
                 domain_age_days: Some(11),
@@ -195,6 +198,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 }],
                 red_flag_percentage: 74.0,
                 risk_level: RiskLevel::High,
+                ..Default::default()
             },
             verification: Verification {
                 status: VerificationStatus::Pending,
@@ -223,6 +227,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 page_title: Some("Madras Book Fair — Event Schedule".into()),
                 visible_text_excerpt: Some("Public schedule and stall directory. No payment or login required.".into()),
                 captured_at: Some("2026-12-20T09:10:00Z".into()),
+                ..Default::default()
             },
             website_risk: WebsiteRisk {
                 website_type: "Public Informational Portal".into(),

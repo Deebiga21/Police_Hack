@@ -13,11 +13,10 @@ use tauri::Manager;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Kavalan Rust backend!", name)
+    format!("Hello, {name}! You've been greeted from Rust!")
 }
 
 pub fn run() {
-    // S-01: Ensure KAVALAN_SIDECAR_TOKEN exists before AppState / SidecarClient is constructed.
     let _ = supervisor::ensure_sidecar_token();
 
     let app = tauri::Builder::default()
@@ -26,6 +25,9 @@ pub fn run() {
         .manage(AppState {
             ollama: ollama::client::OllamaClient::default(),
             sidecar: intel::sidecar_client::SidecarClient::default(),
+            notepad_gate: std::sync::Mutex::new(commands::ask_notepad::NotepadGateState::default()),
+            batch_gate: std::sync::Mutex::new(commands::ingest::BatchGateState::default()),
+            active_officer_id: std::sync::Mutex::new("officer-io".to_string()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -41,14 +43,51 @@ pub fn run() {
             commands::ingest::ingest_ncrp_file,
             commands::ingest::ingest_ncrp_bytes,
             commands::ingest::analyze_single_url,
+            commands::ingest::get_pending_batch_urls,
+            commands::ingest::resolve_batch_inspection,
+            commands::ingest::read_evidence_screenshot,
+            commands::ingest::read_qr_evidence_image,
+            commands::ingest::list_evidence_files_cmd,
+            commands::ingest::verify_evidence_integrity_cmd,
+            commands::ingest::list_historical_sources_cmd,
+            commands::ingest::save_historical_source_cmd,
+            commands::ingest::toggle_historical_source_cmd,
+            commands::ingest::delete_historical_source_cmd,
+            commands::ingest::list_threat_feeds_cmd,
+            commands::ingest::add_and_load_threat_feed_cmd,
+            commands::ingest::toggle_threat_feed_cmd,
+            commands::ingest::delete_threat_feed_cmd,
+            commands::ingest::recheck_case_blacklist_cmd,
+            commands::ingest::classify_case_cmd,
             commands::list_cases::list_cases,
             commands::get_case::get_case_detail,
             commands::get_case::get_capture_screenshot,
             commands::verify_case::verify_case,
+            commands::verify_case::list_audit_cmd,
             commands::update_weights::update_scoring_weights,
+            commands::update_weights::get_scoring_weights_cmd,
+            commands::update_weights::list_officers_cmd,
+            commands::update_weights::get_active_officer_cmd,
+            commands::update_weights::switch_active_officer_cmd,
+            commands::update_weights::list_classification_types_cmd,
+            commands::update_weights::add_classification_type_cmd,
+            commands::update_weights::toggle_classification_type_cmd,
             commands::generate_notice::generate_notice,
+            commands::generate_notice::list_notice_templates_cmd,
+            commands::generate_notice::save_notice_template_cmd,
+            commands::generate_notice::approve_notice_template_cmd,
             commands::export_report::export_cases_report,
+            commands::monitor::list_monitoring_targets_cmd,
+            commands::monitor::approve_monitoring_batch_cmd,
+            commands::monitor::revoke_monitoring_batch_cmd,
+            commands::monitor::run_monitoring_check_cmd,
+            commands::monitor::list_monitoring_alerts_cmd,
+            commands::monitor::list_monitoring_history_cmd,
+            commands::monitor::export_monitoring_report_cmd,
             commands::ask_notepad::ask_notepad_agent,
+            commands::ask_notepad::get_notepad_online,
+            commands::ask_notepad::set_notepad_online,
+            commands::ask_notepad::resolve_url_inspection,
             commands::ollama_models::list_ollama_models,
             commands::ollama_models::pull_ollama_model,
             commands::ollama_models::create_kavalan_qwen_alias,
@@ -62,7 +101,7 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
         ) {
             let procs = app_handle.state::<supervisor::ManagedProcesses>();
-            supervisor::terminate_children(&procs);
+            supervisor::shutdown_managed(&procs);
         }
     });
 }
