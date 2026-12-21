@@ -1,3 +1,4 @@
+import { riskLabel } from "../services/evidence";
 import {
   Clock,
   Cpu,
@@ -6,6 +7,8 @@ import {
   Network,
   Shield,
   SquareKanban,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import type { CaseRecord } from "../types/kavalan";
 import type { OllamaModelsStatus } from "../services/kavalanApi";
@@ -22,6 +25,8 @@ interface TopBarProps {
   activeCase: CaseRecord | null;
   activeTab: HudPanelTab;
   isMockBackend: boolean;
+  offlineMode: boolean;
+  onToggleOfflineMode: () => void;
   ollamaStatus: OllamaModelsStatus | null;
   ollamaChecking: boolean;
   onOpenModels: () => void;
@@ -40,6 +45,8 @@ export function TopBar({
   activeCase,
   activeTab,
   isMockBackend,
+  offlineMode,
+  onToggleOfflineMode,
   ollamaStatus,
   ollamaChecking,
   onOpenModels,
@@ -64,17 +71,31 @@ export function TopBar({
               {activeCase.domain})
             </span>
             <span
-              className={`risk-pill risk-${activeCase.website_risk.risk_level.toLowerCase()}`}
+              className={`risk-pill risk-${riskLabel(activeCase).toLowerCase()}`}
             >
-              {activeCase.website_risk.risk_level} •{" "}
+              {riskLabel(activeCase)} •{" "}
               {activeCase.website_risk.red_flag_percentage}%
             </span>
           </div>
         )}
 
         <span className="ipc-pill">
-          {isMockBackend ? "Offline Mock IPC" : "Tauri Live IPC"}
+          {isMockBackend ? "Mock IPC" : "Live IPC"}
         </span>
+        <button
+          type="button"
+          className={`network-mode-pill ${offlineMode ? "is-offline" : "is-online"}`}
+          onClick={onToggleOfflineMode}
+          aria-pressed={offlineMode}
+          title={
+            offlineMode
+              ? "Offline Air-Gapped Mode: outbound DNS, WHOIS, TLS, Playwright, and model downloads are BLOCKED."
+              : "Online Mode: passive capture and intel lookups enabled. Click to switch to Offline Air-Gapped Mode."
+          }
+        >
+          {offlineMode ? <WifiOff size={12} /> : <Wifi size={12} />}
+          {offlineMode ? "Offline (Air-Gapped)" : "Online"}
+        </button>
         <button
           type="button"
           className="view-pill-btn"

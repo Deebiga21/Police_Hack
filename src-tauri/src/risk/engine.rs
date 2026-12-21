@@ -1,13 +1,10 @@
 use crate::contracts::case_record::{
-    IllegalGatewayIndicator, PaymentRedFlag, PaymentIntel, RedFlagCategory,
-    RiskLevel, WebsiteRedFlag, WebsiteRisk,
+    IllegalGatewayIndicator, PaymentIntel, PaymentRedFlag, RedFlagCategory, RiskLevel,
+    WebsiteRedFlag, WebsiteRisk,
 };
 use crate::db::weights::ScoringWeights;
 
-pub fn compute_payment_risk(
-    payment_intel: &PaymentIntel,
-    weights: &ScoringWeights,
-) -> f64 {
+pub fn compute_payment_risk(payment_intel: &PaymentIntel, weights: &ScoringWeights) -> f64 {
     let mut score: f64 = 0.0;
 
     if payment_intel.anonymous_indicator {
@@ -18,7 +15,9 @@ pub fn compute_payment_risk(
     }
     match payment_intel.illegal_gateway_indicator {
         IllegalGatewayIndicator::Yes => score += weights.weight_illegal_gateway,
-        IllegalGatewayIndicator::RequiresVerification => score += weights.weight_illegal_gateway / 2.0,
+        IllegalGatewayIndicator::RequiresVerification => {
+            score += weights.weight_illegal_gateway / 2.0
+        }
         IllegalGatewayIndicator::No => {}
     }
 
@@ -30,9 +29,7 @@ pub fn compute_payment_risk(
 }
 
 #[allow(dead_code)]
-pub fn compute_red_flag_percentage(
-    website_red_flags: &[WebsiteRedFlag],
-) -> f64 {
+pub fn compute_red_flag_percentage(website_red_flags: &[WebsiteRedFlag]) -> f64 {
     if website_red_flags.is_empty() {
         return 0.0;
     }
@@ -41,10 +38,7 @@ pub fn compute_red_flag_percentage(
     (total_weight / max_possible.min(100.0)) * 100.0
 }
 
-pub fn compute_risk_level(
-    payment_risk_score: f64,
-    red_flag_percentage: f64,
-) -> RiskLevel {
+pub fn compute_risk_level(payment_risk_score: f64, red_flag_percentage: f64) -> RiskLevel {
     let combined = (payment_risk_score + red_flag_percentage) / 2.0;
     match combined {
         c if c >= 75.0 => RiskLevel::Critical,
@@ -66,18 +60,25 @@ pub fn classify_fraud(
 
     // Domain-based heuristics
     let domain_lower = domain.to_lowercase();
-    if domain_lower.contains("bank") || domain_lower.contains("secure") || domain_lower.contains("verify") {
+    if domain_lower.contains("bank")
+        || domain_lower.contains("secure")
+        || domain_lower.contains("verify")
+    {
         all_flags.push(WebsiteRedFlag {
             category: RedFlagCategory::Domain,
             label: "Suspicious domain name".to_string(),
             weight: 15.0,
-            reason: "Domain contains banking/verification keywords commonly used in phishing".to_string(),
+            reason: "Domain contains banking/verification keywords commonly used in phishing"
+                .to_string(),
         });
         fraud_type = "Phishing".to_string();
         confidence += 30.0;
     }
 
-    if domain_lower.contains("upi") || domain_lower.contains("pay") || domain_lower.contains("wallet") {
+    if domain_lower.contains("upi")
+        || domain_lower.contains("pay")
+        || domain_lower.contains("wallet")
+    {
         all_flags.push(WebsiteRedFlag {
             category: RedFlagCategory::Payment,
             label: "Payment-related domain".to_string(),
@@ -93,7 +94,10 @@ pub fn classify_fraud(
     // Content-based heuristics from text excerpt
     if let Some(text) = text_excerpt {
         let text_lower = text.to_lowercase();
-        if text_lower.contains("otp") || text_lower.contains("password") || text_lower.contains("login") {
+        if text_lower.contains("otp")
+            || text_lower.contains("password")
+            || text_lower.contains("login")
+        {
             all_flags.push(WebsiteRedFlag {
                 category: RedFlagCategory::Content,
                 label: "Credential harvesting indicators".to_string(),
@@ -103,7 +107,10 @@ pub fn classify_fraud(
             fraud_type = "Credential Phishing".to_string();
             confidence += 30.0;
         }
-        if text_lower.contains("urgent") || text_lower.contains("immediate") || text_lower.contains("blocked") {
+        if text_lower.contains("urgent")
+            || text_lower.contains("immediate")
+            || text_lower.contains("blocked")
+        {
             all_flags.push(WebsiteRedFlag {
                 category: RedFlagCategory::Content,
                 label: "Urgency tactics".to_string(),
@@ -136,50 +143,23 @@ pub fn build_website_risk(
     weights: &ScoringWeights,
 ) -> WebsiteRisk {
     let payment_risk_score = compute_payment_risk(payment_intel, weights);
-    let mut website_flags: Vec<WebsiteRedFlag> = Vec::new();
-
-    // Domain flags
-    let domain_lower = domain.to_lowercase();
-    if domain_lower.contains("bank") || domain_lower.contains("secure") || domain_lower.contains("verify") {
-        website_flags.push(WebsiteRedFlag {
-            category: RedFlagCategory::Domain,
-            label: "Suspicious domain name".to_string(),
-            weight: 15.0,
-            reason: "Domain contains banking/verification keywords commonly used in phishing".to_string(),
-        });
-    }
-
-    // Content flags
-    if let Some(text) = text_excerpt {
-        let text_lower = text.to_lowercase();
-        if text_lower.contains("otp") || text_lower.contains("password") || text_lower.contains("login") {
-            website_flags.push(WebsiteRedFlag {
-                category: RedFlagCategory::Content,
-                label: "Credential harvesting indicators".to_string(),
-                weight: 20.0,
-                reason: "Page contains OTP/password/login fields".to_string(),
-            });
+    // classify_fraud already emits the matching domain, content and payment flags.
+    // Adding those inputs beforehand counted every signal twice.
+    let (fraud_type, ai_confidence, mut all_flags) =
+        classify_fraud(domain, text_excerpt, &payment_intel.payment_red_flags, &[]);
+    for flag in &mut all_flags {
+        match flag.category {
+            RedFlagCategory::Content => flag.weight = weights.weight_content_red_flags,
+            RedFlagCategory::Domain => flag.weight = weights.weight_domain_age,
+            RedFlagCategory::Correlation => flag.weight = weights.weight_lookalike,
+            RedFlagCategory::Payment => {}
         }
     }
-
-    // Payment flags
-    for flag in &payment_intel.payment_red_flags {
-        website_flags.push(WebsiteRedFlag {
-            category: RedFlagCategory::Payment,
-            label: flag.label.clone(),
-            weight: flag.weight,
-            reason: flag.reason.clone(),
-        });
-    }
-
-    let (fraud_type, ai_confidence, all_flags) = classify_fraud(domain, text_excerpt, &payment_intel.payment_red_flags, &website_flags);
-
-    let red_flag_percentage = if all_flags.is_empty() {
-        0.0
-    } else {
-        let total_weight: f64 = all_flags.iter().map(|f| f.weight).sum();
-        (total_weight / (all_flags.len() as f64 * 25.0)).min(100.0) * 100.0 / 4.0 // normalize
-    };
+    let red_flag_percentage = all_flags
+        .iter()
+        .map(|f| f.weight)
+        .sum::<f64>()
+        .clamp(0.0, 100.0);
 
     let risk_level = compute_risk_level(payment_risk_score, red_flag_percentage);
 
@@ -199,12 +179,31 @@ mod tests {
 
     #[test]
     fn test_risk_level_critical() {
-        assert!(matches!(compute_risk_level(90.0, 90.0), RiskLevel::Critical));
+        assert!(matches!(
+            compute_risk_level(90.0, 90.0),
+            RiskLevel::Critical
+        ));
     }
 
     #[test]
     fn test_risk_level_low() {
         assert!(matches!(compute_risk_level(10.0, 10.0), RiskLevel::Low));
+    }
+
+    #[test]
+    fn fallback_applies_weights_once_per_matching_signal() {
+        let weights = ScoringWeights {
+            weight_content_red_flags: 24.0,
+            ..Default::default()
+        };
+        let risk = build_website_risk(
+            "shop.test",
+            Some("login"),
+            &PaymentIntel::default(),
+            &weights,
+        );
+        assert_eq!(risk.website_red_flags.len(), 1);
+        assert_eq!(risk.red_flag_percentage, 24.0);
     }
 
     #[test]

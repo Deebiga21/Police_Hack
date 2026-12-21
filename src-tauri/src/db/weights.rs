@@ -29,7 +29,7 @@ impl Default for ScoringWeights {
     }
 }
 
-pub fn get_weights(conn: &Connection) -> Result<ScoringWeights> {
+pub fn configured_weights(conn: &Connection) -> Result<Option<ScoringWeights>> {
     let mut stmt = conn.prepare(
         "SELECT weight_payment_gateway, weight_anonymous_indicator, weight_suspicious_indicator,
             weight_illegal_gateway, weight_domain_age, weight_blacklist_match,
@@ -48,12 +48,8 @@ pub fn get_weights(conn: &Connection) -> Result<ScoringWeights> {
         })
     });
     match row {
-        Ok(w) => Ok(w),
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            let default = ScoringWeights::default();
-            set_weights(conn, &default)?;
-            Ok(default)
-        }
+        Ok(w) => Ok(Some(w)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
@@ -64,7 +60,7 @@ pub fn set_weights(conn: &Connection, weights: &ScoringWeights) -> Result<()> {
         INSERT INTO scoring_weights (id, weight_payment_gateway, weight_anonymous_indicator,
             weight_suspicious_indicator, weight_illegal_gateway, weight_domain_age,
             weight_blacklist_match, weight_lookalike, weight_content_red_flags, updated_at)
-        VALUES (1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))
+        VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))
         ON CONFLICT(id) DO UPDATE SET
             weight_payment_gateway = excluded.weight_payment_gateway,
             weight_anonymous_indicator = excluded.weight_anonymous_indicator,

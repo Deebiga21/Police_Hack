@@ -1,3 +1,4 @@
+import { categoryLabel, riskLabel } from "../../services/evidence";
 import { ArrowRight, FolderOpen, Maximize2 } from "lucide-react";
 import type { CaseRecord } from "../../types/kavalan";
 
@@ -33,8 +34,8 @@ export function TableViewController({
               {activeCase.domain}
             </div>
             <div className="tib-sub">
-              {activeCase.website_risk.fraud_type} •{" "}
-              {activeCase.website_risk.risk_level} (
+              {categoryLabel(activeCase)} •{" "}
+              {riskLabel(activeCase)} (
               {activeCase.website_risk.red_flag_percentage}%) • {totalCases}{" "}
               total cases
             </div>

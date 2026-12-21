@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from PIL import Image
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -135,14 +137,14 @@ def test_analyze_url_endpoint_with_mocked_capture():
     assert "analysis" in data
 
 
-def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path, monkeypatch):
+def test_notice_contract_enforces_gates_and_renders_docx_and_pdf(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("KAVALAN_EXTRA_ALLOWED_DIR", str(tmp_path))
     unconfirmed_case = {
         "id": "case-test-1",
         "complaint_id": "TN-NCRP-2026-00001",
-        "raw_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
-        "final_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
-        "domain": "sbi-kyc-update-verify.xyz",
+        "raw_url": "http://fixture.test/",
+        "final_url": "http://fixture.test/",
+        "domain": "fixture.test",
         "capture": {"http_status": 200, "page_title": "SBI KYC"},
         "domain_intel": {"resolved_ips": ["203.0.113.10"]},
         "website_risk": {"fraud_type": "Phishing"},
@@ -154,6 +156,9 @@ def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path, monkeypatc
     )
     assert r1.status_code == 400
 
+    shot = tmp_path / "test.png"
+    Image.new("RGB", (24, 24), "white").save(shot)
+    sha = hashlib.sha256(shot.read_bytes()).hexdigest()
     confirmed_case = {
         **unconfirmed_case,
         "verification": {
@@ -162,14 +167,25 @@ def test_notice_contract_enforces_h1_and_renders_docx(tmp_path: Path, monkeypatc
             "reviewer_remarks": "Confirmed phishing impersonation.",
         },
     }
-    r2 = client.post(
-        "/notice",
-        json={"case": confirmed_case, "format": "docx", "output_dir": str(tmp_path)},
-    )
-    assert r2.status_code == 200
-    out = r2.json()
-    assert out["file_path"]
-    assert Path(out["file_path"]).is_file()
+    payload = {"case": confirmed_case, "format": "docx", "output_dir": str(tmp_path)}
+    assert client.post("/notice", json=payload).status_code == 400
+    confirmed_case["capture"].update(status="Success", screenshot_path=str(shot), screenshot_sha256=sha)
+    confirmed_case["verification"].update(screenshot_viewed=True, capture_id="test", screenshot_sha256_echo=sha)
+    assert client.post("/notice", json=payload).status_code == 400
+    payload["issuing_officer"] = {"name": "Synthetic issuer", "rank_code": "SP"}
+    assert client.post("/notice", json=payload).status_code == 400
+    payload["issuing_officer"]["rank_code"] = "DIG"
+    for fmt in ("docx", "pdf"):
+        payload["format"] = fmt
+        result = client.post("/notice", json=payload)
+        assert result.status_code == 200, result.text
+        path = Path(result.json()["file_path"])
+        if fmt == "pdf":
+            assert path.read_bytes().startswith(b"%PDF-")
+        else:
+            with zipfile.ZipFile(path) as doc:
+                xml = doc.read("word/document.xml")
+                assert b"Phishing" in xml and b"{{" not in xml
 
 
 def test_sidecar_token_auth_is_fail_closed(monkeypatch):
@@ -194,9 +210,9 @@ def test_post_notice_tampered_screenshot_returns_error(tmp_path: Path, monkeypat
     tampered_case = {
         "id": "case-tamper-1",
         "complaint_id": "TN-NCRP-2026-00099",
-        "raw_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
-        "final_url": "http://sbi-kyc-update-verify.xyz/login?otp=1",
-        "domain": "sbi-kyc-update-verify.xyz",
+        "raw_url": "http://fixture.test/",
+        "final_url": "http://fixture.test/",
+        "domain": "fixture.test",
         "capture": {
             "http_status": 200,
             "page_title": "SBI KYC",
@@ -213,9 +229,11 @@ def test_post_notice_tampered_screenshot_returns_error(tmp_path: Path, monkeypat
             "screenshot_sha256_echo": bad_hash,
         },
     }
+    tampered_case["capture"]["status"] = "Success"
+    tampered_case["verification"].update(screenshot_viewed=True, capture_id="test")
     resp = client.post(
         "/notice",
-        json={"case": tampered_case, "format": "docx", "output_dir": str(tmp_path)},
+        json={"issuing_officer": {"name": "Synthetic issuer", "rank_code": "DIG"}, "case": tampered_case, "format": "docx", "output_dir": str(tmp_path)},
     )
     assert resp.status_code == 422
     body = resp.json()
@@ -290,3 +308,81 @@ def test_export_xlsx_blocks_path_outside_allowed_roots(tmp_path: Path):
 def test_tls_endpoint_rejects_loopback():
     resp = client.post("/tls", json={"domain": "127.0.0.1", "port": 443})
     assert resp.status_code == 422
+
+
+def test_payment_intel_discovers_gateways_and_candidate_links_passively():
+    import capture as cap
+
+    res = cap.payment_intel(
+        text="Upgrade to premium today.",
+        hosts={"example.test", "checkout.razorpay.com"},
+        has_card_field=False,
+        qr_payloads=[],
+        links=[
+            "https://example.test/",
+            "https://example.test/pricing",
+            "https://pay.google.com/payments/home",
+            "https://example.test/about",
+        ],
+        url="https://example.test/",
+    )
+    assert res["gateway_domain"] in ("checkout.razorpay.com", "razorpay.com", "pay.google.com")
+    assert "Gateway" in res["methods"]
+    assert "https://example.test/pricing" in res["candidate_payment_links"]
+    assert "https://pay.google.com/payments/home" in res["candidate_payment_links"]
+    assert "https://example.test/about" not in res["candidate_payment_links"]
+
+def test_local_capture_evidence_and_passive_guard(tmp_path: Path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    received = []
+
+    class Fixture(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.command)
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/evidence")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"""<title>Synthetic shop</title>Pay via UPI qa@upi
+                <script>fetch('/blocked', {method:'POST'}).catch(()=>{})</script>""")
+
+        def do_POST(self):
+            received.append(self.command)
+            self.send_error(405)
+
+    monkeypatch.setattr(main.cap, "DATA_DIR", tmp_path)
+    monkeypatch.setenv("KAVALAN_TEST_ALLOW_LOOPBACK", "1")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/start"
+            # Local browser, deterministic infrastructure responses. Never query public resolvers.
+            monkeypatch.setattr(main.cap, "resolve_dns", lambda _: {"a": ["192.0.2.4"], "ns": ["ns.test"]})
+            monkeypatch.setattr(main.cap, "lookup_whois", lambda _: {"registrar": "Synthetic Registrar", "domain_age_days": 2})
+            monkeypatch.setattr(main.cap, "inspect_tls", lambda *_: {"issuer_org": "Synthetic issuer"})
+            response = client.post("/analyze-url", json={"url": url, "use_llm": False})
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert result["analysis"]["dns"]["a"] == ["192.0.2.4"]
+            assert result["analysis"]["whois"]["domain_age_days"] == 2
+            assert result["analysis"]["tls"]["issuer_org"] == "Synthetic issuer"
+            rec = result["analysis"]["capture"]
+            assert result["contract_capture"]["capture"]["screenshot_sha256"] == rec["screenshot_sha256"]
+        finally:
+            server.shutdown()
+            worker.join()
+    assert rec["http_status"] == 200 and rec["final_url"].endswith("/evidence")
+    assert rec["page_title"] == "Synthetic shop"
+    assert "UPI" in rec["payment"]["methods"]
+    assert "POST" not in received
+    assert any(item["method"] == "POST" for item in rec["passive_guard"]["blocked_requests"])
+    shot = Path(rec["screenshot_path"])
+    assert hashlib.sha256(shot.read_bytes()).hexdigest() == rec["screenshot_sha256"]
+    assert hashlib.sha256(shot.with_name("page.html").read_bytes()).hexdigest() == rec["html_sha256"]

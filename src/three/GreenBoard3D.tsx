@@ -27,6 +27,7 @@ interface GreenBoard3DProps {
   onSelectEdge: (edge: EvidenceEdge) => void;
   onCloseExpanded: () => void;
   onDraggingChange?: (dragging: boolean) => void;
+  onScanUrl?: (url: string) => void;
 }
 
 export function pctToBoardXY(
@@ -45,7 +46,7 @@ function getCardDimensions(
 ): [number, number] {
   const base: [number, number] =
     node.kind === "screenshot"
-      ? [0.58, 0.49]
+      ? [0.66, 0.56]
       : node.kind === "complaint" || node.kind === "upi" || node.kind === "risk"
       ? [0.56, 0.45]
       : [0.54, 0.43];
@@ -172,6 +173,7 @@ export function GreenBoard3D({
   onSelectEdge,
   onCloseExpanded,
   onDraggingChange,
+  onScanUrl,
 }: GreenBoard3DProps) {
   const boardHalfW = Math.max(
     BOARD_HALF_W,
@@ -391,6 +393,7 @@ export function GreenBoard3D({
               ]);
             }}
             onCloseExpanded={onCloseExpanded}
+            onScanUrl={onScanUrl}
           />
         );
       })}

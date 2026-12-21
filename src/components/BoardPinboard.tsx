@@ -18,10 +18,9 @@ import type {
 } from "../types/kavalan";
 import {
   formatHitlError,
-  getCaptureScreenshot,
   type VerifyCaseHitlOptions,
 } from "../services/kavalanApi";
-import { getGradCamPreviewUrl } from "../mocks/mockCases";
+import { captureLabel, hasCapture, useScreenshot } from "../services/evidence";
 import { CorrelationGraph } from "./CorrelationGraph";
 
 interface BoardPinboardProps {
@@ -89,14 +88,12 @@ export function BoardPinboard({
   const [action, setAction] = useState<RecommendedAction>(
     caseItem.verification.action_recommended
   );
-  const [previewMode, setPreviewMode] = useState<"capture" | "gradcam">(
-    "gradcam"
-  );
   const [hashCopied, setHashCopied] = useState(false);
-  const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
-  const [evidenceViewed, setEvidenceViewed] = useState(
-    caseItem.verification.status === "Confirmed"
-  );
+  const screenshotDataUrl = useScreenshot(caseItem);
+  const [loaded, setLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [evidenceViewed, setEvidenceViewed] = useState(false);
+  const payment = caseItem.payment_intel;
   const [officerRank, setOfficerRank] = useState<string>("DIG");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
@@ -117,29 +114,9 @@ export function BoardPinboard({
     );
     setRemarks(caseItem.verification.reviewer_remarks);
     setAction(caseItem.verification.action_recommended);
-    setEvidenceViewed(caseItem.verification.status === "Confirmed");
+    setEvidenceViewed(false);
     setStatusMessage(null);
-    let cancelled = false;
-    void getCaptureScreenshot(caseItem.id)
-      .then((url) => {
-        if (!cancelled) setScreenshotDataUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setScreenshotDataUrl(null);
-      });
-    return () => {
-      cancelled = true;
-    };
   }, [caseItem]);
-
-  const gradCamUrl = getGradCamPreviewUrl(caseItem);
-  const resolvedCaptureUrl =
-    screenshotDataUrl ??
-    (caseItem.capture.screenshot_path?.startsWith("data:")
-      ? caseItem.capture.screenshot_path
-      : gradCamUrl);
-  const activeThumbUrl =
-    previewMode === "gradcam" ? gradCamUrl : resolvedCaptureUrl;
 
   const handleCopyHash = async () => {
     if (!caseItem.capture.screenshot_sha256) return;
@@ -152,10 +129,17 @@ export function BoardPinboard({
     }
   };
 
-  const handleSliderChange = async (cat: RedFlagCategory, val: number) => {
-    const next = { ...weights, [cat]: val };
-    setWeights(next);
-    await onUpdateWeights(next);
+  const [weightStatus, setWeightStatus] = useState("");
+  const applyWeights = async () => {
+    setSaving(true);
+    try {
+      await onUpdateWeights(weights);
+      setWeightStatus("Saved for new analyses. Existing records are unchanged.");
+    } catch (err) {
+      setWeightStatus(formatHitlError(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveVerification = async () => {
@@ -165,7 +149,7 @@ export function BoardPinboard({
     try {
       await onVerifyCase(caseItem.id, status, category, remarks, action, {
         screenshotViewed: evidenceViewed,
-        captureId: caseItem.verification.capture_id ?? caseItem.id,
+        captureId: caseItem.id,
         screenshotSha256Echo: caseItem.capture.screenshot_sha256 ?? null,
       });
       setStatusMessage(`Officer decision recorded: ${status}`);
@@ -230,57 +214,54 @@ export function BoardPinboard({
         </div>
       </div>
 
-      {/* 1. Evidence Gallery (Grad-CAM) */}
       <section className="dock-card">
         <div className="dock-card-head">
           <ImageIcon size={14} />
-          <h4>Evidence Gallery (Grad-CAM)</h4>
-          <span className="advisory-tag">System — Not Verified</span>
+          <h4>Evidence</h4>
+          <span className="advisory-tag">System assessment — not verified</span>
         </div>
-
-        <div className="evidence-preview-wrap">
-          <img
-            src={activeThumbUrl}
-            alt={`Evidence for ${caseItem.domain}`}
-            className="evidence-thumb-main"
-            onLoad={() => setEvidenceViewed(true)}
-          />
-          <div className="thumb-strip">
-            <button
-              type="button"
-              className={`thumb-btn ${previewMode === "gradcam" ? "active" : ""}`}
-              onClick={() => setPreviewMode("gradcam")}
-            >
-              <img src={gradCamUrl} alt="Grad-CAM Saliency" />
-              <span>Grad-CAM</span>
-            </button>
-            <button
-              type="button"
-              className={`thumb-btn ${previewMode === "capture" ? "active" : ""}`}
-              onClick={() => setPreviewMode("capture")}
-            >
-              <img
-                src={resolvedCaptureUrl}
-                alt="Passive Capture"
-              />
-              <span>Capture</span>
+        {screenshotDataUrl && !hasCapture(caseItem) && (
+          <p className="partial-evidence">Partial analysis · {captureLabel(caseItem)}</p>
+        )}
+        {screenshotDataUrl && !imageFailed ? (
+          <img src={screenshotDataUrl} alt={`Capture of ${caseItem.domain}`}
+            style={{ width: "100%", height: "auto" }}
+            onLoad={() => setLoaded(true)}
+            onError={() => { setImageFailed(true); setLoaded(false); setEvidenceViewed(false); }} />
+        ) : (
+          <p role="status" className="partial-evidence">
+            Partial analysis · {captureLabel(caseItem) === "Success" ? "Evidence could not be verified" : captureLabel(caseItem)}. Screenshot unavailable.
+            Review required before confirmation.
+          </p>
+        )}
+        {caseItem.capture.screenshot_sha256 && (
+          <div className="hash-strip">
+            <code style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>
+              SHA-256 {caseItem.capture.screenshot_sha256}
+            </code>
+            <button type="button" className="btn-copy-mini" onClick={handleCopyHash}>
+              <Copy size={11} />{hashCopied ? "Copied" : "Copy"}
             </button>
           </div>
-        </div>
+        )}
+      </section>
 
-        <div className="hash-strip">
-          <span className="mono hash-short">
-            SHA256: {caseItem.capture.screenshot_sha256?.slice(0, 22) ?? "N/A"}...
-          </span>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            onClick={handleCopyHash}
-          >
-            <Copy size={11} />
-            {hashCopied ? "Copied" : "Copy"}
-          </button>
-        </div>
+      <section className="dock-card">
+        <div className="dock-card-head"><h4>Payment risk</h4></div>
+        {loaded || payment.payment_red_flags.length || payment.modes.length ? (
+          <div className="payment-assessment">
+            <strong>{payment.payment_risk_score}% · {payment.payment_red_flags.length} flags</strong>
+            <div>{payment.modes.join(", ") || "Mode unknown"}</div>
+            <div>Gateway {payment.gateway ?? "unknown"} {payment.gateway_domain}</div>
+            <div>Beneficiary {payment.beneficiary_visible ? "visible" : "not visible"}</div>
+            <div>Anonymous transfer {payment.anonymous_indicator ? "flagged" : "not detected"}</div>
+            <div>Suspicious payment {payment.suspicious_indicator ? "flagged" : "not detected"}</div>
+            <div>Unauthorised gateway · {payment.illegal_gateway_indicator}</div>
+            {payment.payment_red_flags.map((flag, i) => (
+              <p key={i}>{flag.label} (+{flag.weight}) · {flag.reason}</p>
+            ))}
+          </div>
+        ) : <p className="partial-evidence">Payment information unavailable</p>}
       </section>
 
       {/* 2. Infrastructure Correlation Graph */}
@@ -302,7 +283,7 @@ export function BoardPinboard({
       <section className="dock-card">
         <div className="dock-card-head">
           <Sliders size={14} />
-          <h4>Red-Flag Weights</h4>
+          <h4>Proposed rule weights</h4>
           <span className="dock-mini-stat">
             {caseItem.website_risk.red_flag_percentage}%
           </span>
@@ -315,15 +296,20 @@ export function BoardPinboard({
                 type="range"
                 min={0}
                 max={40}
+                disabled={saving}
                 value={weights[cat]}
                 onChange={(e) =>
-                  void handleSliderChange(cat, Number(e.target.value))
+                  setWeights({ ...weights, [cat]: Number(e.target.value) })
                 }
               />
               <span className="mono">{weights[cat]}</span>
             </label>
           ))}
         </div>
+        <button className="btn-hitl-save" type="button" disabled={saving} onClick={applyWeights}>
+          Apply all weights to new analyses
+        </button>
+        <p role="status">{weightStatus}</p>
       </section>
 
       {/* 4. Legal Action: Sec 79(3)(b) Notice Generator + HITL Verification */}
@@ -336,7 +322,8 @@ export function BoardPinboard({
         <label className="hitl-check-row">
           <input
             type="checkbox"
-            checked={evidenceViewed}
+            disabled={!hasCapture(caseItem) || !loaded || !screenshotDataUrl}
+            checked={loaded && evidenceViewed}
             onChange={(e) => setEvidenceViewed(e.target.checked)}
           />
           <span>Evidence & SHA-256 verified by officer</span>
@@ -363,7 +350,7 @@ export function BoardPinboard({
             onChange={(e) => setCategory(e.target.value)}
             aria-label="Verified Fraud Category"
           >
-            {FRAUD_CATEGORIES.map((cat) => (
+            {Array.from(new Set([caseItem.website_risk.fraud_type, ...FRAUD_CATEGORIES])).map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
               </option>
@@ -394,7 +381,10 @@ export function BoardPinboard({
           <button
             type="button"
             className="btn-hitl-save"
-            disabled={saving || (!evidenceViewed && status === "Confirmed")}
+            disabled={saving || status === "Pending" ||
+              (status === "Confirmed" && /^(benign|undetermined)/i.test(category)) ||
+              (status === "Confirmed" && (!loaded || !screenshotDataUrl || !evidenceViewed)) ||
+              (category !== caseItem.website_risk.fraud_type && !remarks.trim())}
             onClick={handleSaveVerification}
           >
             <CheckCircle2 size={13} />
@@ -403,7 +393,7 @@ export function BoardPinboard({
           <button
             type="button"
             className="btn-notice-gen"
-            disabled={!isConfirmed}
+            disabled={!isConfirmed || !hasCapture(caseItem) || !loaded || !screenshotDataUrl}
             title={
               isConfirmed
                 ? "Draft Section 79(3)(b) DOCX"
@@ -417,7 +407,7 @@ export function BoardPinboard({
           <button
             type="button"
             className="btn-notice-gen"
-            disabled={!isConfirmed}
+            disabled={!isConfirmed || !hasCapture(caseItem) || !loaded || !screenshotDataUrl}
             title={
               isConfirmed
                 ? "Draft Section 79(3)(b) PDF"

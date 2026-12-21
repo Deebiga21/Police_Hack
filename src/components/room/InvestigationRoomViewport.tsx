@@ -6,6 +6,7 @@ import type {
   RoomViewpoint,
 } from "../../types/investigationRoom";
 import { buildCaseBoardGraph } from "../../services/boardGraphBuilder";
+import { useScreenshot } from "../../services/evidence";
 import { CinematicViewportController } from "./CinematicViewportController";
 import { InvestigationRoomBackground } from "./InvestigationRoomBackground";
 import { TableInteractionLayer } from "./TableInteractionLayer";
@@ -37,9 +38,11 @@ export function InvestigationRoomViewport({
     type: "in" | "out" | "reset" | "fit";
   } | null>(null);
 
+  const screenshotDataUrl = useScreenshot(activeCase);
+
   const graph = useMemo(
-    () => (activeCase ? buildCaseBoardGraph(activeCase) : null),
-    [activeCase]
+    () => (activeCase ? buildCaseBoardGraph(activeCase, screenshotDataUrl) : null),
+    [activeCase, screenshotDataUrl]
   );
 
   // Clear selected evidence when switching cases or leaving board/evidence view

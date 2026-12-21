@@ -3,26 +3,29 @@ use lazy_static::lazy_static;
 use regex::Regex;
 
 lazy_static! {
-    static ref URL_RE: Regex = Regex::new(r#"https?://[^\s<>"'()\[\]]+"#).unwrap();
-    static ref EMAIL_RE: Regex = Regex::new(r#"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#).unwrap();
+    static ref URL_RE: Regex = Regex::new(r#"(?i)https?://[^\s<>"'()\[\]]+"#).unwrap();
+    static ref EMAIL_RE: Regex =
+        Regex::new(r#"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#).unwrap();
     static ref PHONE_RE: Regex = Regex::new(r#"(?:\+91[\s-]?)?[6-9]\d{9}"#).unwrap();
-    static ref UPI_RE: Regex = Regex::new(r#"[a-zA-Z0-9._-]+@[a-zA-Z]+"#).unwrap();
-    static ref INSTAGRAM_RE: Regex = Regex::new(r#"(?:instagram\.com/|@)([a-zA-Z0-9._]+)"#).unwrap();
-    static ref FACEBOOK_RE: Regex = Regex::new(r#"(?:facebook\.com/|fb\.com/|@)([a-zA-Z0-9.]+)"#).unwrap();
-    static ref TELEGRAM_RE: Regex = Regex::new(r#"(?:t\.me/|telegram\.me/|@)([a-zA-Z0-9_]+)"#).unwrap();
-    static ref WHATSAPP_RE: Regex = Regex::new(r#"(?:wa\.me/|whatsapp\.com/|@)([0-9]+)"#).unwrap();
-    static ref DOMAIN_FROM_URL_RE: Regex = Regex::new(r#"https?://([^/:]+)"#).unwrap();
+    static ref UPI_RE: Regex = Regex::new(r"\b[a-zA-Z0-9._-]+@[a-zA-Z][a-zA-Z0-9]*\b").unwrap();
+    static ref INSTAGRAM_RE: Regex =
+        Regex::new(r"(?i)(?:\binstagram\.com/|\binstagram\s*:?\s+@)([a-z0-9._]+)").unwrap();
+    static ref FACEBOOK_RE: Regex =
+        Regex::new(r"(?i)(?:\b(?:facebook|fb)\.com/|\bfacebook\s*:?\s+@)([a-z0-9.]+)").unwrap();
+    static ref TELEGRAM_RE: Regex =
+        Regex::new(r"(?i)(?:\b(?:t|telegram)\.me/|\btelegram\s*:?\s+@)([a-z0-9_]+)").unwrap();
+    static ref WHATSAPP_RE: Regex =
+        Regex::new(r"(?i)\b(?:wa\.me/|whatsapp\.com/|whatsapp\s*:?\s+)\+?([0-9]+)").unwrap();
 }
 
 pub fn extract_indicators(text: &str) -> Indicators {
     let mut urls = Vec::new();
-    for cap in URL_RE.captures_iter(text) {
-        urls.push(cap[0].to_string());
-    }
-
-    let mut domains = Vec::new();
-    for cap in DOMAIN_FROM_URL_RE.captures_iter(text) {
-        domains.push(cap[1].to_string());
+    let mut seen = std::collections::HashSet::new();
+    for m in URL_RE.find_iter(text) {
+        let url = m.as_str().trim_end_matches(['.', ',', ';', '!', '।']);
+        if seen.insert(url) {
+            urls.push(url.to_owned());
+        }
     }
 
     let mut emails = Vec::new();
@@ -36,8 +39,11 @@ pub fn extract_indicators(text: &str) -> Indicators {
     }
 
     let mut upi_ids = Vec::new();
-    for cap in UPI_RE.captures_iter(text) {
-        upi_ids.push(cap[0].to_string());
+    for m in UPI_RE.find_iter(text) {
+        // A dotted suffix is an email domain, never a truncated payment handle.
+        if !text[m.end()..].starts_with(['.', '-']) {
+            upi_ids.push(m.as_str().to_owned());
+        }
     }
 
     let mut telegram = Vec::new();
@@ -78,6 +84,15 @@ pub fn extract_domain(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_is_not_a_payment_or_social_handle() {
+        let i = extract_indicators("qa@upi.invalid pay@bank Telegram @example_test");
+        assert_eq!(i.emails, ["qa@upi.invalid"]);
+        assert_eq!(i.upi_ids, ["pay@bank"]);
+        assert_eq!(i.telegram, ["example_test"]);
+        assert!(i.social_handles.is_empty() && i.whatsapp.is_empty());
+    }
 
     #[test]
     fn test_extract_urls() {

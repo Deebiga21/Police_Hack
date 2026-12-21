@@ -23,8 +23,13 @@ pub fn app_data_dir() -> Result<std::path::PathBuf> {
     let appdata = std::env::var("APPDATA")
         .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().to_string());
     let dir = Path::new(&appdata).join("Kavalan");
+    let dir = if demo_mode() { dir.join("demo") } else { dir };
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+pub fn demo_mode() -> bool {
+    cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--demo-seed")
 }
 
 /// Opens (or creates) the SQLite database at %APPDATA%\Kavalan\kavalan.db
@@ -35,7 +40,9 @@ pub fn open_db() -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", &"WAL")?;
     conn.pragma_update(None, "foreign_keys", &"ON")?;
     crate::db::schema::init(&conn)?;
-    seed_runtime_defaults(&conn, &dir)?;
+    if demo_mode() {
+        seed_runtime_defaults(&conn, &dir)?;
+    }
     Ok(conn)
 }
 

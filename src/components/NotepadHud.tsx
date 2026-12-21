@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Send, Sparkles } from "lucide-react";
 import type { CaseRecord } from "../types/kavalan";
 import { askNotepadAgent } from "../services/kavalanApi";
@@ -9,9 +9,27 @@ interface NotepadEntry {
   text: string;
 }
 
+export type InternetPermissionDecision =
+  | "allow_once"
+  | "online"
+  | "offline"
+  | "cancel";
+
 interface NotepadHudProps {
   activeCase: CaseRecord | null;
+  offlineMode: boolean;
+  onRequestInternetForPrompt?: (
+    prompt: string,
+    extractedUrl: string | null
+  ) => Promise<InternetPermissionDecision>;
+  onAnalyzeUrlFromChat?: (
+    url: string,
+    allowOnlineOnce: boolean
+  ) => Promise<CaseRecord>;
 }
+
+const URL_IN_PROMPT_RE = /(https?:\/\/[^\s]+|\b(?:[a-z0-9-]+\.)+(?:com|in|org|net|gov|edu|io|co|xyz|top|icu|info|site|online|app|test|example)(?:\/[^\s]*)?\b)/i;
+const ONLINE_INTENT_RE = /\b(scan|fetch|lookup|look up|whois|dns|live|internet|check online|browse|visit|open url|scrape|capture)\b/i;
 
 const QUICK_PROMPTS = [
   "Why is this high risk?",
@@ -19,10 +37,16 @@ const QUICK_PROMPTS = [
   "Can I draft Sec 79(3)(b) notice?",
 ];
 
-export function NotepadHud({ activeCase }: NotepadHudProps) {
+export function NotepadHud({
+  activeCase,
+  offlineMode,
+  onRequestInternetForPrompt,
+  onAnalyzeUrlFromChat,
+}: NotepadHudProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<NotepadEntry[]>([
     {
       id: "init-1",
@@ -31,9 +55,63 @@ export function NotepadHud({ activeCase }: NotepadHudProps) {
     },
   ]);
 
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [entries, sending, collapsed]);
+
   const submitPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
+
+    const urlMatch = trimmed.match(URL_IN_PROMPT_RE);
+    const extractedUrl = urlMatch ? urlMatch[1] : null;
+    const needsInternet = Boolean(extractedUrl) || ONLINE_INTENT_RE.test(trimmed);
+
+    let targetCaseId: string | null = activeCase?.id ?? null;
+
+    if (offlineMode && needsInternet && onRequestInternetForPrompt) {
+      const decision = await onRequestInternetForPrompt(trimmed, extractedUrl);
+      if (decision === "cancel") {
+        return;
+      }
+      if ((decision === "allow_once" || decision === "online") && extractedUrl && onAnalyzeUrlFromChat) {
+        setEntries((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "officer", text: trimmed },
+          {
+            id: `s-${Date.now()}`,
+            role: "agent",
+            text: `Internet permission granted (${decision === "online" ? "Online Mode" : "One-Time"}). Scanning ${extractedUrl} passively...`,
+          },
+        ]);
+        setInput("");
+        setSending(true);
+        try {
+          const scanned = await onAnalyzeUrlFromChat(
+            extractedUrl,
+            decision === "allow_once"
+          );
+          targetCaseId = scanned.id;
+          const res = await askNotepadAgent(targetCaseId, trimmed);
+          setEntries((prev) => [
+            ...prev,
+            { id: `a-${Date.now()}`, role: "agent", text: res.reply },
+          ]);
+        } catch (err) {
+          setEntries((prev) => [
+            ...prev,
+            {
+              id: `e-${Date.now()}`,
+              role: "agent",
+              text: err instanceof Error ? err.message : "Live URL scan failed.",
+            },
+          ]);
+        } finally {
+          setSending(false);
+        }
+        return;
+      }
+    }
 
     const userMsg: NotepadEntry = {
       id: `u-${Date.now()}`,
@@ -45,7 +123,7 @@ export function NotepadHud({ activeCase }: NotepadHudProps) {
     setSending(true);
 
     try {
-      const res = await askNotepadAgent(activeCase?.id ?? null, trimmed);
+      const res = await askNotepadAgent(targetCaseId, trimmed);
       setEntries((prev) => [
         ...prev,
         {
@@ -110,6 +188,13 @@ export function NotepadHud({ activeCase }: NotepadHudProps) {
                 <span>{entry.text}</span>
               </div>
             ))}
+            {sending && (
+              <div className="notepad-line line-agent">
+                <span className="line-prefix">AI:</span>
+                <span>Analyzing case evidence...</span>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
           </div>
 
           <div className="notepad-chips">
@@ -118,6 +203,7 @@ export function NotepadHud({ activeCase }: NotepadHudProps) {
                 key={q}
                 type="button"
                 className="notepad-chip"
+                disabled={sending}
                 onClick={() => void submitPrompt(q)}
               >
                 {q}

@@ -1,3 +1,4 @@
+import { categoryLabel, riskLabel } from "../services/evidence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { CameraControls } from "@react-three/drei";
@@ -11,6 +12,7 @@ import type {
   RoomViewpoint,
 } from "../types/investigationRoom";
 import { buildCaseBoardGraph } from "../services/boardGraphBuilder";
+import { useScreenshot } from "../services/evidence";
 import { DeskEnvironment } from "./DeskEnvironment";
 import { CaseFolder3D } from "./CaseFolder3D";
 import { GreenBoard3D } from "./GreenBoard3D";
@@ -28,6 +30,7 @@ interface InvestigationSceneProps {
   viewMode: RoomViewpoint;
   onChangeViewpoint: (vp: RoomViewpoint) => void;
   onSelectCase: (caseItem: CaseRecord, nextViewpoint?: RoomViewpoint) => void;
+  onScanUrl?: (url: string) => void;
 }
 
 interface CameraPose {
@@ -252,6 +255,7 @@ export function InvestigationScene({
   viewMode,
   onChangeViewpoint,
   onSelectCase,
+  onScanUrl,
 }: InvestigationSceneProps) {
   const [selectedNode, setSelectedNode] = useState<EvidenceNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<EvidenceEdge | null>(null);
@@ -281,9 +285,11 @@ export function InvestigationScene({
     };
   }, []);
 
+  const screenshotDataUrl = useScreenshot(activeCase);
+
   const graph = useMemo(
-    () => (activeCase ? buildCaseBoardGraph(activeCase) : null),
-    [activeCase]
+    () => (activeCase ? buildCaseBoardGraph(activeCase, screenshotDataUrl) : null),
+    [activeCase, screenshotDataUrl]
   );
 
   const boardWidth = graph?.boardWidthUnits ?? 3.6;
@@ -462,6 +468,7 @@ export function InvestigationScene({
               setSelectedEdge(edge);
             }}
             onCloseExpanded={handleCloseExpandedPaper}
+            onScanUrl={onScanUrl}
             onDraggingChange={setIsDraggingItem}
           />
         )}
@@ -512,13 +519,13 @@ export function InvestigationScene({
                 <div className="fcf-top">
                   <span className="fcf-id">{c.complaint_id}</span>
                   <span
-                    className={`fcf-risk risk-${c.website_risk.risk_level.toLowerCase()}`}
+                    className={`fcf-risk risk-${riskLabel(c).toLowerCase()}`}
                   >
-                    {c.website_risk.risk_level}
+                    {riskLabel(c)}
                   </span>
                 </div>
                 <div className="fcf-domain">{c.domain}</div>
-                <div className="fcf-fraud">{c.website_risk.fraud_type}</div>
+                <div className="fcf-fraud">{categoryLabel(c)}</div>
                 <div className="fcf-foot">
                   <span>{c.website_risk.red_flag_percentage}% risk</span>
                   <span>{c.verification.status}</span>

@@ -30,6 +30,7 @@ interface EvidencePaperContentProps {
   graph: CaseBoardGraph;
   onSelectNode: (node: EvidenceNode) => void;
   onClose: () => void;
+  onScanUrl?: (url: string) => void;
 }
 
 function getEvidenceIcon(kind: EvidenceNode["kind"]) {
@@ -211,8 +212,10 @@ export function EvidencePaperContent({
   graph,
   onSelectNode,
   onClose,
+  onScanUrl,
 }: EvidencePaperContentProps) {
   const [copiedHash, setCopiedHash] = useState(false);
+  const [fullPageScroll, setFullPageScroll] = useState(false);
 
   useEffect(() => {
     setCopiedHash(false);
@@ -291,15 +294,29 @@ export function EvidencePaperContent({
         {/* Photograph / Website Capture Inspection Frame */}
         {node.imageUrl && (
           <section className="epd-section">
-            <h4 className="epd-section-title">
-              <Camera size={16} />
-              <span>
-                {node.kind === "screenshot"
-                  ? "Captured Page Photograph"
-                  : "Photographic Evidence"}
-              </span>
-            </h4>
-            <div className="epd-photo-frame">
+            <div className="epd-section-header-row">
+              <h4 className="epd-section-title">
+                <Camera size={16} />
+                <span>
+                  {node.kind === "screenshot"
+                    ? "Captured Page Photograph"
+                    : "Photographic Evidence"}
+                </span>
+              </h4>
+              {node.kind === "screenshot" && (
+                <button
+                  type="button"
+                  className="epd-copy-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFullPageScroll((v) => !v);
+                  }}
+                >
+                  {fullPageScroll ? "Fit View" : "Full-Page Scroll"}
+                </button>
+              )}
+            </div>
+            <div className={`epd-photo-frame ${fullPageScroll ? "full-scroll" : ""}`}>
               <img
                 src={node.imageUrl}
                 alt={node.title}
@@ -322,13 +339,43 @@ export function EvidencePaperContent({
               <div className="epd-kv-table">
                 {primarySection.fields.map((field) => {
                   const isHash = field.label === "SHA-256";
+                  const isLinkList =
+                    field.label === "Discovered Links (Not Clicked)" ||
+                    field.label === "Extracted URLs";
+                  const urls = isLinkList
+                    ? field.value
+                        .split(/[\n,]+/)
+                        .map((u) => u.trim())
+                        .filter((u) => u.startsWith("http://") || u.startsWith("https://"))
+                    : [];
                   return (
                     <div key={field.label} className="epd-kv-row">
                       <span className="epd-kv-k">{field.label}</span>
                       <span
                         className={`epd-kv-v ${field.mono ? "mono" : ""}`}
                       >
-                        <span>{field.value}</span>
+                        {urls.length > 0 && onScanUrl ? (
+                          <div className="epd-link-list">
+                            {urls.map((u) => (
+                              <div key={u} className="epd-link-item">
+                                <span className="epd-link-url">{u}</span>
+                                <button
+                                  type="button"
+                                  className="epd-copy-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onClose();
+                                    onScanUrl(u);
+                                  }}
+                                >
+                                  Scan Passively
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span>{field.value}</span>
+                        )}
                         {isHash && shaField && (
                           <button
                             type="button"
@@ -433,13 +480,43 @@ export function EvidencePaperContent({
                 <div className="epd-kv-table compact">
                   {sec.fields.map((field) => {
                     const isHash = field.label === "SHA-256";
+                    const isLinkList =
+                      field.label === "Discovered Links (Not Clicked)" ||
+                      field.label === "Extracted URLs";
+                    const urls = isLinkList
+                      ? field.value
+                          .split(/[\n,]+/)
+                          .map((u) => u.trim())
+                          .filter((u) => u.startsWith("http://") || u.startsWith("https://"))
+                      : [];
                     return (
                       <div key={field.label} className="epd-kv-row">
                         <span className="epd-kv-k">{field.label}</span>
                         <span
                           className={`epd-kv-v ${field.mono ? "mono" : ""}`}
                         >
-                          <span>{field.value}</span>
+                          {urls.length > 0 && onScanUrl ? (
+                            <div className="epd-link-list">
+                              {urls.map((u) => (
+                                <div key={u} className="epd-link-item">
+                                  <span className="epd-link-url">{u}</span>
+                                  <button
+                                    type="button"
+                                    className="epd-copy-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onClose();
+                                      onScanUrl(u);
+                                    }}
+                                  >
+                                    Scan Passively
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span>{field.value}</span>
+                          )}
                           {isHash && shaField && (
                             <button
                               type="button"

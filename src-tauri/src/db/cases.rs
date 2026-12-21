@@ -4,6 +4,31 @@ use rusqlite::Connection;
 use sha2::Digest;
 use serde_json;
 
+impl CaseRecord {
+    pub fn incomplete_capture(&self) -> bool {
+        self.capture.status != crate::contracts::case_record::CaptureStatus::Success
+            || self.capture.screenshot_sha256.as_deref().is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            || self.capture.screenshot_path.as_deref().is_none_or(str::is_empty)
+    }
+
+    pub fn assessment_level(&self) -> String {
+        if self.incomplete_capture() {
+            "Partial — further examination required".into()
+        } else {
+            format!("{:?}", self.website_risk.risk_level)
+        }
+    }
+
+    pub fn assessment_category(&self) -> &str {
+        if self.incomplete_capture() && (self.website_risk.risk_level == crate::contracts::case_record::RiskLevel::Low
+            || self.website_risk.fraud_type.to_ascii_lowercase().starts_with("benign")) {
+            "Undetermined — further examination required"
+        } else {
+            &self.website_risk.fraud_type
+        }
+    }
+}
+
 pub fn insert_case(conn: &Connection, case: &CaseRecord) -> Result<()> {
     conn.execute(
         r#"
@@ -39,9 +64,11 @@ pub fn list_cases(conn: &Connection) -> Result<Vec<CaseRecord>> {
         "SELECT id, complaint_id, raw_url, final_url, domain, indicators, intel_status,
             blacklist_status, blacklist_source, capture, domain_intel, payment_intel,
             website_risk, related_domains, verification, schema_version FROM cases
-         ORDER BY created_at DESC"
+         WHERE ?1 OR id NOT IN ('demo-case-001','demo-case-002','demo-case-003')
+         ORDER BY created_at DESC, rowid DESC"
     )?;
-    let rows = stmt.query_map([], |row| {
+    let demo = crate::db::connection::demo_mode();
+    let rows = stmt.query_map([demo], |row| {
         Ok(CaseRecord {
             id: row.get(0)?,
             complaint_id: row.get(1)?,
@@ -172,7 +199,7 @@ fn sha256_file(path: &str) -> Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn audit_log(conn: &Connection, case_id: Option<&str>, action: &str, payload: &str) -> Result<()> {
+pub(crate) fn audit_log(conn: &Connection, case_id: Option<&str>, action: &str, payload: &str) -> Result<()> {
     let previous_hash = get_last_hash(conn)?;
     let row_hash = compute_row_hash(&previous_hash, action, payload);
     conn.execute(

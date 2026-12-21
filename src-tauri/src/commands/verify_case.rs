@@ -113,6 +113,14 @@ pub fn verify_case_with_conn(
             ));
         }
 
+        if capture_id.as_deref() != Some(case_id)
+            || existing.capture.status != crate::contracts::case_record::CaptureStatus::Success {
+            return Err(KavalanError::VerificationRequired("H2: review this case’s successful capture".into()));
+        }
+        if trimmed_category.to_ascii_lowercase().starts_with("benign")
+            || trimmed_category.to_ascii_lowercase().starts_with("undetermined") {
+            return Err(KavalanError::InvalidInput("Choose a fraud category for confirmation or record a non-fraud decision".into()));
+        }
         let path = Path::new(path_str);
         if !path.is_file() {
             return Err(KavalanError::EvidenceTampered(format!(
@@ -280,6 +288,16 @@ mod tests {
     }
 
     #[test]
+    fn h2_rejects_wrong_capture_even_with_matching_hash() {
+        let (conn, c) = setup_case_with_evidence(Some("abc"), Some("shot.png".into()));
+        let err = verify_case_with_conn(
+            &conn, &c.id, "Confirmed", "Phishing", "Reviewed", "Notice",
+            Some(true), Some("another-case".into()), Some("abc".into()),
+        ).unwrap_err();
+        assert!(matches!(err, KavalanError::VerificationRequired(_)));
+    }
+
+    #[test]
     fn h2_verifies_disk_file_hash_and_accepts_match() {
         let dir = tempfile::tempdir().unwrap();
         let img_path = dir.path().join("shot.png");
@@ -295,7 +313,7 @@ mod tests {
             "Verified after review",
             "Notice",
             Some(true),
-            Some("cap-1".into()),
+            Some(c.id.clone()),
             Some(format!("  {}  ", expected.to_uppercase())),
         )
         .unwrap();

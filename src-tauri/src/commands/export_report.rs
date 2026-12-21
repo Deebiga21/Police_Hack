@@ -75,6 +75,7 @@ impl From<&CaseRecord> for CaseExportRow {
             c.domain_intel.resolved_ips.join(", ")
         };
 
+        let partial = c.incomplete_capture();
         let mut ev_parts = Vec::new();
         if c.capture.screenshot_path.is_some() {
             ev_parts.push("Screenshot");
@@ -105,14 +106,14 @@ impl From<&CaseRecord> for CaseExportRow {
         Self {
             complaint_id: c.complaint_id.clone(),
             url: c.raw_url.clone(),
-            final_url: c.final_url.clone(),
+            final_url: if partial && c.capture.http_status.is_none() { "Not observed".into() } else { c.final_url.clone() },
             domain: c.domain.clone(),
-            website_type: c.website_risk.website_type.clone(),
+            website_type: if partial { "Partial analysis".into() } else { c.website_risk.website_type.clone() },
             fraud_type: c
                 .verification
                 .verified_category
                 .clone()
-                .unwrap_or_else(|| c.website_risk.fraud_type.clone()),
+                .unwrap_or_else(|| c.assessment_category().to_string()),
             blacklist_status: format!("{:?}", c.blacklist_status),
             blacklist_source: c
                 .blacklist_source
@@ -124,7 +125,7 @@ impl From<&CaseRecord> for CaseExportRow {
                 .map(|d| d.to_string())
                 .unwrap_or_else(|| "Not available".into()),
             hosting_ip: format!("{hosting} ({ips})"),
-            payment_mode: if c.payment_intel.modes.is_empty() {
+            payment_mode: if partial && c.payment_intel.modes.is_empty() { "Unknown".into() } else if c.payment_intel.modes.is_empty() {
                 "None detected".into()
             } else {
                 c.payment_intel.modes.join(", ")
@@ -136,18 +137,18 @@ impl From<&CaseRecord> for CaseExportRow {
                 .unwrap_or_else(|| "None".into()),
             anonymous_transfer: if c.payment_intel.anonymous_indicator {
                 "Yes".into()
-            } else {
+            } else if partial { "Unknown".into() } else {
                 "No".into()
             },
             suspicious_payment: if c.payment_intel.suspicious_indicator {
                 "Yes".into()
-            } else {
+            } else if partial { "Unknown".into() } else {
                 "No".into()
             },
             payment_red_flags: pay_flags,
             website_red_flags: web_flags,
             red_flag_percentage: c.website_risk.red_flag_percentage,
-            risk_level: format!("{:?}", c.website_risk.risk_level),
+            risk_level: c.assessment_level(),
             ai_confidence: c.website_risk.ai_confidence,
             evidence_available: if ev_parts.is_empty() {
                 "None".into()
@@ -269,9 +270,14 @@ mod tests {
         let mut c = CaseRecord::default();
         c.complaint_id = "TN-NCRP-2026-0001".into();
         c.domain = "phish.test".into();
+        c.website_risk.fraud_type = "Benign / False Positive".into();
         let row = CaseExportRow::from(&c);
+        assert!(row.fraud_type.starts_with("Undetermined"));
         assert_eq!(EXPECTED_OUTPUT_HEADERS.len(), 24);
         assert_eq!(row.to_json_cells().len(), 24);
+        assert!(row.risk_level.starts_with("Partial"));
+        assert_eq!(row.suspicious_payment, "Unknown");
+        assert_eq!(row.final_url, "Not observed");
     }
 
     #[test]

@@ -59,15 +59,21 @@ fn find_repo_root() -> Option<PathBuf> {
     candidates.into_iter().find(|dir| dir.join("sidecar").join("main.py").is_file())
 }
 
+fn has_ollama_runtime_beside(bin: &Path) -> bool {
+    bin.parent()
+        .map(|dir| dir.join("lib").join("ollama").is_dir())
+        .unwrap_or(false)
+}
+
 fn resolve_ollama_binary() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let bundled = dir.join("ollama.exe");
-            if bundled.is_file() {
+            if bundled.is_file() && has_ollama_runtime_beside(&bundled) {
                 return bundled;
             }
             let tripled = dir.join("binaries").join("ollama-x86_64-pc-windows-msvc.exe");
-            if tripled.is_file() {
+            if tripled.is_file() && has_ollama_runtime_beside(&tripled) {
                 return tripled;
             }
         }
@@ -77,8 +83,17 @@ fn resolve_ollama_binary() -> PathBuf {
             .join("src-tauri")
             .join("binaries")
             .join("ollama-x86_64-pc-windows-msvc.exe");
-        if dev_bin.is_file() {
+        if dev_bin.is_file() && has_ollama_runtime_beside(&dev_bin) {
             return dev_bin;
+        }
+    }
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let installed = PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("Ollama")
+            .join("ollama.exe");
+        if installed.is_file() {
+            return installed;
         }
     }
     PathBuf::from("ollama")

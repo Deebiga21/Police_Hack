@@ -30,6 +30,7 @@ interface ExpandableEvidencePaperProps {
   ) => void;
   onSelectNode: (node: EvidenceNode) => void;
   onCloseExpanded: () => void;
+  onScanUrl?: (url: string) => void;
 }
 
 interface BoardCardFaceProps {
@@ -49,11 +50,11 @@ function BoardCardFace({
 
   useLayoutEffect(() => {
     const el = faceRef.current;
-    if (!el) return;
+    if (!el || node.kind === "screenshot") return;
 
     const fit = () => {
-      let lo = 0.85;
-      let hi = 1.48;
+      let lo = 0.78;
+      let hi = 1.32;
       let best = lo;
 
       for (let i = 0; i < 8; i++) {
@@ -74,6 +75,55 @@ function BoardCardFace({
     const rafId = window.requestAnimationFrame(fit);
     return () => window.cancelAnimationFrame(rafId);
   }, [node, widthPx, heightPx]);
+
+  if (node.kind === "screenshot") {
+    const httpVal = node.fields.find((f) => f.label === "HTTP Status")?.value ?? "N/A";
+    return (
+      <div
+        ref={faceRef}
+        className={`board-3d-card kind-${node.kind}`}
+        style={{
+          width: `${widthPx}px`,
+          height: `${heightPx}px`,
+          ["--card-font-scale" as string]: "1",
+        }}
+        role="button"
+        tabIndex={0}
+        aria-label={`Inspect ${node.title}: ${node.subtitle}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectNode(node);
+        }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectNode(node);
+          }
+        }}
+      >
+        <div className="b3d-head">
+          <span className="b3d-title">{node.title}</span>
+          {node.badgeText && (
+            <span className="b3d-badge">{node.badgeText}</span>
+          )}
+        </div>
+        {node.imageUrl && (
+          <img
+            src={node.imageUrl}
+            alt={node.title}
+            className="b3d-img b3d-img-full"
+          />
+        )}
+        <div className="b3d-photo-footer">
+          <span>{node.imageUrl ? `HTTP ${httpVal} · Inspect screenshot` : "Screenshot unavailable"}</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -117,7 +167,7 @@ function BoardCardFace({
       )}
       <div className="b3d-summary">{node.summary}</div>
       <div className="b3d-fields">
-        {node.fields.slice(0, 2).map((f) => (
+        {node.fields.slice(0, 4).map((f) => (
           <div key={f.label} className="b3d-field-row">
             <span className="b3d-fk">{f.label}:</span>
             <span className="b3d-fv">{f.value}</span>
@@ -151,6 +201,7 @@ export function ExpandableEvidencePaper({
   onPointerUpCard,
   onSelectNode,
   onCloseExpanded,
+  onScanUrl,
 }: ExpandableEvidencePaperProps) {
   const groupRef = useRef<THREE.Group>(null);
   const paperMeshRef = useRef<THREE.Mesh>(null);
@@ -378,15 +429,14 @@ export function ExpandableEvidencePaper({
         />
       </mesh>
 
-      {/* Hybrid 3D-Attached Paper Face (rendered when board is active) */}
-      {isBoardActive && (
+      {/* Keep the paper legible from the desk without intercepting desk controls. */}
         <Html
           transform
           zIndexRange={isExpanded ? [120, 60] : [5, 0]}
           position={[0, 0, 0.007]}
           scale={isExpanded ? expandedHtmlScale : collapsedHtmlScale}
           style={{
-            pointerEvents: "auto",
+            pointerEvents: isBoardActive ? "auto" : "none",
             userSelect: isExpanded ? "text" : "none",
             opacity: isDimmed ? 0.55 : 1,
           }}
@@ -403,6 +453,7 @@ export function ExpandableEvidencePaper({
                 graph={graph}
                 onSelectNode={onSelectNode}
                 onClose={onCloseExpanded}
+                onScanUrl={onScanUrl}
               />
             </div>
           ) : (
@@ -414,7 +465,6 @@ export function ExpandableEvidencePaper({
             />
           )}
         </Html>
-      )}
     </group>
   );
 }

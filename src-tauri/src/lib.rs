@@ -26,6 +26,7 @@ pub fn run() {
         .manage(AppState {
             ollama: ollama::client::OllamaClient::default(),
             sidecar: intel::sidecar_client::SidecarClient::default(),
+            offline_mode: std::sync::atomic::AtomicBool::new(true),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -41,6 +42,8 @@ pub fn run() {
             commands::ingest::ingest_ncrp_file,
             commands::ingest::ingest_ncrp_bytes,
             commands::ingest::analyze_single_url,
+            commands::ingest::get_network_mode,
+            commands::ingest::set_network_mode,
             commands::list_cases::list_cases,
             commands::get_case::get_case_detail,
             commands::get_case::get_capture_screenshot,
