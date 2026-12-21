@@ -1,6 +1,6 @@
 import { captureLabel, hasCapture } from "./services/evidence";
 import { useEffect, useMemo, useState } from "react";
-import { Download, X } from "lucide-react";
+import { ArrowLeft, Download, FolderOpen, Scale, Sparkles, X } from "lucide-react";
 import type {
   CaseRecord,
   RecommendedAction,
@@ -87,6 +87,9 @@ export function App() {
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [viewpoint, setViewpoint] = useState<RoomViewpoint>("room");
   const [activeTab, setActiveTab] = useState<HudPanelTab>("table");
+  const [workspaceMode, setWorkspaceMode] = useState<"room" | "queue" | "evidence" | "notepad">("room");
+  const [isBoardFlipped, setIsBoardFlipped] = useState(false);
+  const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
   const [offlineMode, setOfflineMode] = useState<boolean>(true);
@@ -215,24 +218,36 @@ export function App() {
     setActiveCaseId(caseItem.id);
     setViewpoint(nextViewpoint);
     setActiveTab(nextViewpoint === "table" ? "table" : "board");
+    setWorkspaceMode("room");
   };
 
   const handleSelectTab = (tab: HudPanelTab) => {
     setActiveTab(tab);
     setExportStatus(null);
     if (tab === "table") {
+      setWorkspaceMode("room");
+      setIsBoardFlipped(false);
       setViewpoint("table");
     } else if (tab === "board") {
+      setWorkspaceMode("room");
+      setIsBoardFlipped(false);
       setViewpoint("board");
+    } else if (tab === "network") {
+      // Rotate the 3D board to its opposite side to reveal the Network Graph
+      setWorkspaceMode("room");
+      setShowNetworkDetails(false);
+      setViewpoint("board");
+      setIsBoardFlipped(true);
     }
   };
 
   const handleChangeViewpoint = (vp: RoomViewpoint) => {
     setViewpoint(vp);
     if (vp === "table" || vp === "room") {
+      setIsBoardFlipped(false);
       setActiveTab("table");
     } else if (vp === "board" || vp === "evidence") {
-      setActiveTab("board");
+      setActiveTab(isBoardFlipped ? "network" : "board");
     }
   };
 
@@ -545,6 +560,11 @@ export function App() {
           cases={filteredCases}
           activeCase={activeCase}
           viewMode={viewpoint}
+          isBoardFlipped={isBoardFlipped}
+          onBoardFlippedChange={(flipped) => {
+            setIsBoardFlipped(flipped);
+            setActiveTab(flipped ? "network" : "board");
+          }}
           onChangeViewpoint={handleChangeViewpoint}
           onSelectCase={handleSelectCase}
           onScanUrl={(url) => void handleAnalyzeUrl(url)}
@@ -575,35 +595,131 @@ export function App() {
         onClose={() => setModelsOpen(false)}
       />
 
-      {/* Left Dock: Case Ingestion & Queue */}
-      <TableEdgeControls
-        cases={filteredCases}
-        activeCaseId={activeCase?.id ?? null}
-        activeFilter={riskFilter}
-        onFilterChange={setRiskFilter}
-        onSelectCase={handleSelectCase}
-        onIngestFile={handleIngest}
-        onAnalyzeUrl={handleAnalyzeUrl}
-      />
-
-      {/* Right Dock: Evidence Gallery, Correlation Graph & Legal Action */}
-      {activeCase && (
-        <BoardPinboard
-          key={activeCase.id + (activeCase.capture.screenshot_sha256 ?? "")}
-          caseItem={activeCase}
-          activeOfficer={activeOfficer}
-          weightsConfig={weightsConfig}
-          classificationTypes={classificationTypes}
-          onVerifyCase={handleVerifyCase}
-          onUpdateWeights={handleUpdateWeights}
-          onGenerateNotice={generateNotice}
-          onRecheckBlacklist={handleRecheckBlacklist}
-          onClassifyCase={handleClassifyCase}
-        />
+      {/* Bottom Floating Workspace Control Bar (replaces fixed side panels) */}
+      {workspaceMode === "room" && (
+        <div
+          className="workspace-floating-dock"
+          role="toolbar"
+          aria-label="Investigation Workspaces"
+        >
+          <button
+            type="button"
+            className="wfd-btn"
+            onClick={() => setWorkspaceMode("queue")}
+          >
+            <FolderOpen size={15} />
+            <span>CASE QUEUE</span>
+            <span className="wfd-badge">{cases.length}</span>
+          </button>
+          <span className="wfd-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="wfd-btn"
+            disabled={!activeCase}
+            onClick={() => setWorkspaceMode("evidence")}
+          >
+            <Scale size={15} />
+            <span>EVIDENCE &amp; ACTIONS</span>
+          </button>
+          <span className="wfd-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="wfd-btn"
+            onClick={() => setWorkspaceMode("notepad")}
+          >
+            <Sparkles size={15} />
+            <span>INVESTIGATOR NOTEPAD</span>
+          </button>
+        </div>
       )}
 
-      {/* Optional Center Modal for Network Graph / Timeline / Monitoring / Expected Output */}
-      {(activeTab === "network" ||
+      {/* Full-Screen Workspace: CASE QUEUE (state preserved when hidden) */}
+      <section
+        className={`full-workspace-shell ws-queue ${workspaceMode === "queue" ? "is-open" : "is-hidden"}`}
+        aria-label="Case Queue Workspace"
+        aria-hidden={workspaceMode !== "queue"}
+      >
+        <div className="fws-header">
+          <div className="fws-title-group">
+            <span className="fws-eyebrow">KAVALAN WORKSPACE</span>
+            <h2 className="fws-title">
+              <FolderOpen size={18} />
+              <span>Case Queue &amp; Ingestion</span>
+              <span className="fws-count-pill">{cases.length} cases</span>
+            </h2>
+          </div>
+          <button
+            type="button"
+            className="fws-back-btn"
+            onClick={() => setWorkspaceMode("room")}
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Investigation Room</span>
+          </button>
+        </div>
+        <div className="fws-body fws-body-queue">
+          <TableEdgeControls
+            cases={filteredCases}
+            activeCaseId={activeCase?.id ?? null}
+            activeFilter={riskFilter}
+            onFilterChange={setRiskFilter}
+            onSelectCase={handleSelectCase}
+            onIngestFile={handleIngest}
+            onAnalyzeUrl={handleAnalyzeUrl}
+          />
+        </div>
+      </section>
+
+      {/* Full-Screen Workspace: EVIDENCE & ACTIONS (state preserved when hidden) */}
+      <section
+        className={`full-workspace-shell ws-evidence ${workspaceMode === "evidence" ? "is-open" : "is-hidden"}`}
+        aria-label="Evidence and Actions Workspace"
+        aria-hidden={workspaceMode !== "evidence"}
+      >
+        <div className="fws-header">
+          <div className="fws-title-group">
+            <span className="fws-eyebrow">KAVALAN WORKSPACE</span>
+            <h2 className="fws-title">
+              <Scale size={18} />
+              <span>Evidence &amp; Legal Actions</span>
+              {activeCase && (
+                <span className="fws-case-pill mono">
+                  {activeCase.complaint_id} · {activeCase.domain}
+                </span>
+              )}
+            </h2>
+          </div>
+          <button
+            type="button"
+            className="fws-back-btn"
+            onClick={() => setWorkspaceMode("room")}
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Investigation Room</span>
+          </button>
+        </div>
+        <div className="fws-body fws-body-evidence">
+          {activeCase ? (
+            <BoardPinboard
+              key={activeCase.id + (activeCase.capture.screenshot_sha256 ?? "")}
+              caseItem={activeCase}
+              activeOfficer={activeOfficer}
+              weightsConfig={weightsConfig}
+              classificationTypes={classificationTypes}
+              onVerifyCase={handleVerifyCase}
+              onUpdateWeights={handleUpdateWeights}
+              onGenerateNotice={generateNotice}
+              onRecheckBlacklist={handleRecheckBlacklist}
+              onClassifyCase={handleClassifyCase}
+            />
+          ) : (
+            <div className="fws-empty">Select a case from Case Queue first.</div>
+          )}
+        </div>
+      </section>
+
+      {/* Optional Center Modal for Timeline / Monitoring / Expected Output (and optional Network details) */}
+      {((showNetworkDetails && activeTab === "network") ||
         activeTab === "timeline" ||
         activeTab === "monitor" ||
         activeTab === "export") &&
@@ -1169,11 +1285,39 @@ export function App() {
           </div>
         )}
 
-      {/* Bottom-Right White Spiral-Bound Investigator Notepad HUD */}
-      <NotepadHud
-        activeCase={activeCase}
-        offlineMode={offlineMode}
-      />
+      {/* Full-Screen Workspace: INVESTIGATOR NOTEPAD (conversation state preserved when hidden) */}
+      <section
+        className={`full-workspace-shell ws-notepad ${workspaceMode === "notepad" ? "is-open" : "is-hidden"}`}
+        aria-label="Investigator Notepad Workspace"
+        aria-hidden={workspaceMode !== "notepad"}
+      >
+        <div className="fws-header">
+          <div className="fws-title-group">
+            <span className="fws-eyebrow">KAVALAN AI ASSISTANT</span>
+            <h2 className="fws-title">
+              <Sparkles size={18} />
+              <span>Investigator Notepad</span>
+              {activeCase && (
+                <span className="fws-case-pill mono">{activeCase.complaint_id}</span>
+              )}
+            </h2>
+          </div>
+          <button
+            type="button"
+            className="fws-back-btn"
+            onClick={() => setWorkspaceMode("room")}
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Investigation Room</span>
+          </button>
+        </div>
+        <div className="fws-body fws-body-notepad">
+          <NotepadHud
+            activeCase={activeCase}
+            offlineMode={offlineMode}
+          />
+        </div>
+      </section>
 
       {/* Batch Internet Permission Gate Modal */}
       {pendingBatch && (

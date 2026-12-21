@@ -285,6 +285,45 @@ export interface BlacklistIntel {
   previous_actions: PriorActionMatch[];
 }
 
+export interface BackendBoardNode {
+  id: string;
+  label?: string;
+  title?: string;
+  type?: string;
+  kind?: string;
+  category?: string;
+  value?: string;
+  sublabel?: string;
+  subtitle?: string;
+  severity?: string;
+  risk?: string;
+  risk_level?: RiskLevel | string;
+  case_id?: string;
+  evidence?: string;
+  source?: string;
+  details?: Record<string, unknown> | Array<{ label: string; value: string; mono?: boolean }>;
+  meta?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface BackendBoardEdge {
+  id?: string;
+  from?: string;
+  to?: string;
+  source?: string;
+  target?: string;
+  type?: string;
+  relation?: string;
+  relation_type?: string;
+  label?: string;
+  severity?: string;
+  status?: string;
+  strength?: string;
+  evidence?: string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
 export interface CaseRecord {
   id: string;
   complaint_id: string;
@@ -302,4 +341,6 @@ export interface CaseRecord {
   website_risk: WebsiteRisk;
   related_domains: RelatedDomain[];
   verification: VerificationState;
+  board_nodes?: BackendBoardNode[];
+  board_edges?: BackendBoardEdge[];
 }

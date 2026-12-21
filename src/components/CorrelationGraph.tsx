@@ -24,12 +24,12 @@ export function CorrelationGraph({
 }: CorrelationGraphProps) {
   const [selectedNode, setSelectedNode] = useState<RelatedDomain | null>(null);
 
-  const width = 460;
-  const height = 220;
+  const width = 660;
+  const height = 310;
   const cx = width / 2;
   const cy = height / 2;
-  const radiusX = 160;
-  const radiusY = 74;
+  const radiusX = 244;
+  const radiusY = 112;
 
   return (
     <div className="correlation-graph-wrap">
@@ -56,6 +56,7 @@ export function CorrelationGraph({
           role="img"
           aria-label={`Infrastructure correlation graph for ${rootDomain}`}
         >
+          {/* 1. Connection lines */}
           {relatedDomains.map((rel, idx) => {
             const angle = (idx / relatedDomains.length) * Math.PI * 2 - Math.PI / 2;
             const nx = cx + Math.cos(angle) * radiusX;
@@ -65,29 +66,55 @@ export function CorrelationGraph({
             const isWeak = rel.strength === "Weak";
 
             return (
-              <g key={`${rel.domain}-${rel.relation_type}-${idx}`}>
-                <line
-                  x1={cx}
-                  y1={cy}
-                  x2={nx}
-                  y2={ny}
+              <line
+                key={`line-${rel.domain}-${rel.relation_type}-${idx}`}
+                x1={cx}
+                y1={cy}
+                x2={nx}
+                y2={ny}
+                stroke={color}
+                strokeWidth={isActive ? 2.8 : isWeak ? 1.2 : 2.1}
+                strokeDasharray={
+                  isWeak || rel.relation_type === "Redirect" ? "5 3" : undefined
+                }
+                opacity={isWeak ? 0.55 : 0.9}
+              />
+            );
+          })}
+
+          {/* 2. Edge labels drawn in clear dark pills positioned outside root node */}
+          {relatedDomains.map((rel, idx) => {
+            const angle = (idx / relatedDomains.length) * Math.PI * 2 - Math.PI / 2;
+            const nx = cx + Math.cos(angle) * radiusX;
+            const ny = cy + Math.sin(angle) * radiusY;
+            const lx = cx + (nx - cx) * 0.56;
+            const ly = cy + (ny - cy) * 0.56;
+            const color = RELATION_COLORS[rel.relation_type] ?? "#94a3b8";
+            const label = rel.relation_type;
+            const pillW = Math.max(66, label.length * 6.6 + 14);
+
+            return (
+              <g key={`lbl-${rel.domain}-${rel.relation_type}-${idx}`}>
+                <rect
+                  x={lx - pillW / 2}
+                  y={ly - 9}
+                  width={pillW}
+                  height={18}
+                  rx={9}
+                  fill="#0b1220"
                   stroke={color}
-                  strokeWidth={isActive ? 2.6 : isWeak ? 1.1 : 2.0}
-                  strokeDasharray={
-                    isWeak || rel.relation_type === "Redirect" ? "5 3" : undefined
-                  }
-                  opacity={isWeak ? 0.55 : 0.88}
+                  strokeWidth={1}
+                  opacity={0.95}
                 />
                 <text
-                  x={(cx + nx) / 2}
-                  y={(cy + ny) / 2 - 4}
+                  x={lx}
+                  y={ly + 3.5}
                   textAnchor="middle"
                   fill={color}
-                  fontSize="9"
-                  fontWeight="600"
+                  fontSize="9.5"
+                  fontWeight="700"
                 >
-                  {rel.relation_type}
-                  {rel.strength ? ` (${rel.strength})` : ""}
+                  {label}
                 </text>
               </g>
             );

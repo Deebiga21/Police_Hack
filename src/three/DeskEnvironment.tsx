@@ -5,6 +5,7 @@ import * as THREE from "three";
 interface DeskEnvironmentProps {
   isRoomView?: boolean;
   boardWidth?: number;
+  hideWallBoard?: boolean;
   onClickTable?: () => void;
   onClickBoard?: () => void;
 }
@@ -180,6 +181,7 @@ function createFeltMaps(): {
 export function DeskEnvironment({
   isRoomView = false,
   boardWidth = 3.6,
+  hideWallBoard = false,
   onClickTable,
   onClickBoard,
 }: DeskEnvironmentProps) {
@@ -328,51 +330,53 @@ export function DeskEnvironment({
         </group>
       </group>
 
-      {/* Green Pinboard on Back Wall: 3.6m x 1.8m, centre at y=1.75 */}
-      <group
-        position={[0, 1.75, -2.92]}
-        onClick={(e) => {
-          if (!isRoomView || !onClickBoard) return;
-          e.stopPropagation();
-          onClickBoard();
-        }}
-        onPointerOver={(e) => {
-          if (!isRoomView) return;
-          e.stopPropagation();
-          document.body.style.cursor = "pointer";
-        }}
-        onPointerOut={() => {
-          if (isRoomView) document.body.style.cursor = "auto";
-        }}
-      >
-        <mesh receiveShadow>
-          <boxGeometry args={[safeBoardW, 1.8, 0.04]} />
-          <meshStandardMaterial
-            map={feltMaps.map}
-            normalMap={feltMaps.normalMap}
-            roughness={0.94}
-            metalness={0.02}
-          />
-        </mesh>
+      {/* Green Pinboard on Back Wall (when not owned by flippable GreenBoard3D) */}
+      {!hideWallBoard && (
+        <group
+          position={[0, 1.75, -2.92]}
+          onClick={(e) => {
+            if (!isRoomView || !onClickBoard) return;
+            e.stopPropagation();
+            onClickBoard();
+          }}
+          onPointerOver={(e) => {
+            if (!isRoomView) return;
+            e.stopPropagation();
+            document.body.style.cursor = "pointer";
+          }}
+          onPointerOut={() => {
+            if (isRoomView) document.body.style.cursor = "auto";
+          }}
+        >
+          <mesh receiveShadow>
+            <boxGeometry args={[safeBoardW, 1.8, 0.04]} />
+            <meshStandardMaterial
+              map={feltMaps.map}
+              normalMap={feltMaps.normalMap}
+              roughness={0.94}
+              metalness={0.02}
+            />
+          </mesh>
 
-        {/* Wooden Frame with Real Depth (8 cm) */}
-        <mesh castShadow receiveShadow position={[0, 0.935, 0.02]}>
-          <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.08]} />
-          <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
-        </mesh>
-        <mesh castShadow receiveShadow position={[0, -0.935, 0.03]}>
-          <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.1]} />
-          <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
-        </mesh>
-        <mesh castShadow receiveShadow position={[-(halfBoardW + 0.035), 0, 0.02]}>
-          <boxGeometry args={[0.07, 1.8, 0.08]} />
-          <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
-        </mesh>
-        <mesh castShadow receiveShadow position={[halfBoardW + 0.035, 0, 0.02]}>
-          <boxGeometry args={[0.07, 1.8, 0.08]} />
-          <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
-        </mesh>
-      </group>
+          {/* Wooden Frame with Real Depth (8 cm) */}
+          <mesh castShadow receiveShadow position={[0, 0.935, 0.02]}>
+            <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.08]} />
+            <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
+          </mesh>
+          <mesh castShadow receiveShadow position={[0, -0.935, 0.03]}>
+            <boxGeometry args={[safeBoardW + 0.14, 0.07, 0.1]} />
+            <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
+          </mesh>
+          <mesh castShadow receiveShadow position={[-(halfBoardW + 0.035), 0, 0.02]}>
+            <boxGeometry args={[0.07, 1.8, 0.08]} />
+            <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
+          </mesh>
+          <mesh castShadow receiveShadow position={[halfBoardW + 0.035, 0, 0.02]}>
+            <boxGeometry args={[0.07, 1.8, 0.08]} />
+            <meshStandardMaterial map={frameMaps.map} roughness={0.76} />
+          </mesh>
+        </group>
+      )}
 
       {/* Secondary Dim Police Office Props at the Sides */}
       {/* Filing Cabinet (Left Back Corner) */}

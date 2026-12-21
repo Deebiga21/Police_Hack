@@ -311,15 +311,21 @@ export function NotepadHud({
               void submitPrompt(input);
             }}
           >
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask local AI about risk, links, or Sec 79 notice..."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void submitPrompt(input);
+                }
+              }}
+              placeholder="Ask local AI about risk, links, or Sec 79 notice... (Enter to send, Shift+Enter for new line)"
               aria-label="Ask Kavalan AI Notepad"
             />
-            <button type="submit" disabled={sending || !input.trim()}>
-              <Send size={13} />
+            <button type="submit" disabled={sending || !input.trim()} aria-label="Send message">
+              <Send size={15} />
             </button>
           </form>
         </div>

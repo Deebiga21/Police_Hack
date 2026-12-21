@@ -2,7 +2,7 @@ import { categoryLabel, riskLabel } from "../services/evidence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { CameraControls } from "@react-three/drei";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, RefreshCw, RotateCw, Search, X } from "lucide-react";
 import * as THREE from "three";
 import gsap from "gsap";
 import type { CaseRecord } from "../types/kavalan";
@@ -20,6 +20,13 @@ import { CinematicLightingController } from "./lighting/CinematicLightingControl
 import { TableViewController } from "../components/room/TableViewController";
 import { EvidencePaperController } from "../components/room/EvidencePaperController";
 import { InvestigationNavigation } from "../components/room/InvestigationNavigation";
+import {
+  buildBoardNetworkData,
+  NETWORK_FILTER_OPTIONS,
+  type NetworkEdge,
+  type NetworkFilterKey,
+  type NetworkNode,
+} from "../services/networkGraphBuilder";
 import { Folder } from "../components/Folder/Folder";
 
 export type ViewMode = RoomViewpoint;
@@ -28,6 +35,8 @@ interface InvestigationSceneProps {
   cases: CaseRecord[];
   activeCase: CaseRecord | null;
   viewMode: RoomViewpoint;
+  isBoardFlipped?: boolean;
+  onBoardFlippedChange?: (flipped: boolean) => void;
   onChangeViewpoint: (vp: RoomViewpoint) => void;
   onSelectCase: (caseItem: CaseRecord, nextViewpoint?: RoomViewpoint) => void;
   onScanUrl?: (url: string) => void;
@@ -72,7 +81,8 @@ const BOARD_POSE: CameraPose = {
 function getPoseForView(
   viewMode: RoomViewpoint,
   boardScrollX: number,
-  folderFocusPos: [number, number, number] | null
+  folderFocusPos: [number, number, number] | null,
+  isBoardFlipped: boolean = false
 ): CameraPose {
   if (viewMode === "table") {
     if (folderFocusPos) {
@@ -88,6 +98,16 @@ function getPoseForView(
     return TABLE_POSE;
   }
   if (viewMode === "board" || viewMode === "evidence") {
+    if (isBoardFlipped) {
+      return {
+        cx: 0,
+        cy: 1.75,
+        cz: 0.28,
+        tx: 0,
+        ty: 1.75,
+        tz: -2.78,
+      };
+    }
     return {
       ...BOARD_POSE,
       cx: boardScrollX,
@@ -102,6 +122,8 @@ function CameraRig({
   boardScrollX,
   boardHalfW,
   folderFocusPos,
+  isBoardFlipped,
+  focusNodeTarget,
   zoomCommand,
   enabled,
 }: {
@@ -109,6 +131,8 @@ function CameraRig({
   boardScrollX: number;
   boardHalfW: number;
   folderFocusPos: [number, number, number] | null;
+  isBoardFlipped: boolean;
+  focusNodeTarget: { id: number; x: number; y: number } | null;
   zoomCommand: { id: number; type: "in" | "out" | "reset" | "fit" } | null;
   enabled: boolean;
 }) {
@@ -163,9 +187,15 @@ function CameraRig({
     };
     camProxyRef.current = currentPose;
 
-    const dest = getPoseForView(viewMode, boardScrollX, folderFocusPos);
+    const dest = getPoseForView(
+      viewMode,
+      boardScrollX,
+      folderFocusPos,
+      isBoardFlipped
+    );
     const isHorizontalPanOnly =
       prevViewRef.current === viewMode &&
+      !isBoardFlipped &&
       (viewMode === "board" || viewMode === "evidence");
     prevViewRef.current = viewMode;
 
@@ -190,7 +220,41 @@ function CameraRig({
         void controls.setLookAt(p.cx, p.cy, p.cz, p.tx, p.ty, p.tz, false);
       },
     });
-  }, [viewMode, boardScrollX, folderFocusPos]);
+  }, [viewMode, boardScrollX, folderFocusPos, isBoardFlipped]);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls || !focusNodeTarget || !isBoardFlipped) return;
+    const curPos = new THREE.Vector3();
+    const curTgt = new THREE.Vector3();
+    controls.getPosition(curPos);
+    controls.getTarget(curTgt);
+    camProxyRef.current = {
+      cx: curPos.x,
+      cy: curPos.y,
+      cz: curPos.z,
+      tx: curTgt.x,
+      ty: curTgt.y,
+      tz: curTgt.z,
+    };
+    const wx = -focusNodeTarget.x;
+    const wy = 1.75 + focusNodeTarget.y;
+    gsap.killTweensOf(camProxyRef.current);
+    gsap.to(camProxyRef.current, {
+      cx: wx,
+      cy: wy,
+      cz: -1.42,
+      tx: wx,
+      ty: wy,
+      tz: -2.78,
+      duration: 0.55,
+      ease: "power2.out",
+      onUpdate: () => {
+        const p = camProxyRef.current;
+        void controls.setLookAt(p.cx, p.cy, p.cz, p.tx, p.ty, p.tz, false);
+      },
+    });
+  }, [focusNodeTarget, isBoardFlipped]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -204,7 +268,7 @@ function CameraRig({
       const dest =
         zoomCommand.type === "reset"
           ? ROOM_POSE
-          : getPoseForView(viewMode, boardScrollX, folderFocusPos);
+          : getPoseForView(viewMode, boardScrollX, folderFocusPos, isBoardFlipped);
       const curPos = new THREE.Vector3();
       const curTgt = new THREE.Vector3();
       controls.getPosition(curPos);
@@ -228,7 +292,7 @@ function CameraRig({
         },
       });
     }
-  }, [zoomCommand, viewMode, boardScrollX, folderFocusPos]);
+  }, [zoomCommand, viewMode, boardScrollX, folderFocusPos, isBoardFlipped]);
 
   return (
     <CameraControls
@@ -237,10 +301,10 @@ function CameraRig({
       enabled={enabled}
       smoothTime={0.25}
       draggingSmoothTime={0.18}
-      dollySpeed={viewMode === "board" ? 0 : 0.85}
+      dollySpeed={viewMode === "board" && !isBoardFlipped ? 0 : 0.85}
       truckSpeed={1.15}
-      azimuthRotateSpeed={viewMode === "board" ? 0.25 : 0.65}
-      polarRotateSpeed={viewMode === "board" ? 0.25 : 0.65}
+      azimuthRotateSpeed={viewMode === "board" && !isBoardFlipped ? 0.25 : 0.65}
+      polarRotateSpeed={viewMode === "board" && !isBoardFlipped ? 0.25 : 0.65}
       minDistance={0.75}
       maxDistance={5.2}
       maxPolarAngle={Math.PI / 2.05}
@@ -253,6 +317,8 @@ export function InvestigationScene({
   cases,
   activeCase,
   viewMode,
+  isBoardFlipped: controlledFlipped,
+  onBoardFlippedChange,
   onChangeViewpoint,
   onSelectCase,
   onScanUrl,
@@ -264,6 +330,19 @@ export function InvestigationScene({
     [number, number, number] | null
   >(null);
   const [isDraggingItem, setIsDraggingItem] = useState(false);
+  const [internalFlipped, setInternalFlipped] = useState(false);
+  const isBoardFlipped = controlledFlipped ?? internalFlipped;
+  const setBoardFlipped = (next: boolean) => {
+    setInternalFlipped(next);
+    onBoardFlippedChange?.(next);
+  };
+  const [networkFilter, setNetworkFilter] = useState<NetworkFilterKey>("all");
+  const [networkSearch, setNetworkSearch] = useState("");
+  const [selectedNetworkNode, setSelectedNetworkNode] = useState<NetworkNode | null>(null);
+  const [selectedNetworkEdge, setSelectedNetworkEdge] = useState<NetworkEdge | null>(null);
+  const [networkLayoutResetVersion, setNetworkLayoutResetVersion] = useState(0);
+  const [manualRotOffset, setManualRotOffset] = useState(0);
+  const [focusNodeTarget, setFocusNodeTarget] = useState<{ id: number; x: number; y: number } | null>(null);
   const [masterFolderOpen, setMasterFolderOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [zoomCommand, setZoomCommand] = useState<{
@@ -296,9 +375,29 @@ export function InvestigationScene({
   const boardHalfW = (boardWidth - 0.24) / 2;
   const maxScrollX = Math.max(0, boardHalfW - 1.25);
 
+  const networkData = useMemo(
+    () =>
+      activeCase
+        ? buildBoardNetworkData(
+            activeCase,
+            cases,
+            1120,
+            560,
+            Math.max(3.6, boardWidth) - 0.08,
+            1.72
+          )
+        : null,
+    [activeCase, cases, boardWidth]
+  );
+
   useEffect(() => {
     setSelectedNode(null);
     setSelectedEdge(null);
+    setSelectedNetworkNode(null);
+    setSelectedNetworkEdge(null);
+    setNetworkFilter("all");
+    setNetworkSearch("");
+    setManualRotOffset(0);
     setBoardScrollX(-maxScrollX);
   }, [activeCase?.id, maxScrollX]);
 
@@ -306,12 +405,34 @@ export function InvestigationScene({
     if (viewMode === "room" || viewMode === "table") {
       setSelectedNode(null);
       setSelectedEdge(null);
+      setSelectedNetworkNode(null);
+      setSelectedNetworkEdge(null);
+      setManualRotOffset(0);
+      setBoardFlipped(false);
     }
     if (viewMode !== "table") {
       setFolderFocusPos(null);
       setMasterFolderOpen(false);
     }
   }, [viewMode]);
+
+  const handleFlipBoard = () => {
+    setSelectedNode(null);
+    setSelectedEdge(null);
+    setSelectedNetworkNode(null);
+    setSelectedNetworkEdge(null);
+    setManualRotOffset(0);
+    const next = !isBoardFlipped;
+    if (next) {
+      setBoardScrollX(0);
+    } else {
+      setBoardScrollX(-maxScrollX);
+    }
+    setBoardFlipped(next);
+    if (viewMode !== "board") {
+      onChangeViewpoint("board");
+    }
+  };
 
   const handleCloseExpandedPaper = () => {
     setSelectedNode(null);
@@ -333,7 +454,12 @@ export function InvestigationScene({
   };
 
   const handleBoardWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (viewMode !== "board" || selectedNode !== null || maxScrollX <= 0.05) {
+    if (
+      viewMode !== "board" ||
+      isBoardFlipped ||
+      selectedNode !== null ||
+      maxScrollX <= 0.05
+    ) {
       return;
     }
     const targetEl = e.target as HTMLElement | null;
@@ -354,6 +480,7 @@ export function InvestigationScene({
   const handleBoardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (
       viewMode !== "board" ||
+      isBoardFlipped ||
       selectedNode !== null ||
       maxScrollX <= 0.05 ||
       isDraggingItem
@@ -414,7 +541,7 @@ export function InvestigationScene({
 
   return (
     <div
-      className="room-viewport-root"
+      className={`room-viewport-root ${isBoardFlipped ? "board-is-flipped" : ""}`}
       onWheel={handleBoardWheel}
       onPointerDown={handleBoardPointerDown}
       onPointerMove={handleBoardPointerMove}
@@ -443,6 +570,8 @@ export function InvestigationScene({
           boardScrollX={boardScrollX}
           boardHalfW={boardHalfW}
           folderFocusPos={folderFocusPos}
+          isBoardFlipped={isBoardFlipped}
+          focusNodeTarget={focusNodeTarget}
           zoomCommand={zoomCommand}
           enabled={!isDraggingItem && selectedNode === null}
         />
@@ -450,6 +579,7 @@ export function InvestigationScene({
         <DeskEnvironment
           isRoomView={viewMode === "room"}
           boardWidth={viewMode === "room" ? 3.6 : boardWidth}
+          hideWallBoard={Boolean(graph)}
           onClickTable={() => onChangeViewpoint("table")}
           onClickBoard={() => onChangeViewpoint("board")}
         />
@@ -457,7 +587,12 @@ export function InvestigationScene({
         {graph && (
           <GreenBoard3D
             graph={graph}
+            activeCase={activeCase}
+            allCases={cases}
+            isRoomView={viewMode === "room"}
             isBoardActive={viewMode === "board" || viewMode === "evidence"}
+            isFlipped={isBoardFlipped}
+            frameWidth={viewMode === "room" ? 3.6 : boardWidth}
             selectedNodeId={selectedNode?.id ?? null}
             expandedNodeId={selectedNode?.id ?? null}
             expandedCenterX={boardScrollX}
@@ -470,6 +605,34 @@ export function InvestigationScene({
             onCloseExpanded={handleCloseExpandedPaper}
             onScanUrl={onScanUrl}
             onDraggingChange={setIsDraggingItem}
+            onClickBoard={() => onChangeViewpoint("board")}
+            onFlipBoard={handleFlipBoard}
+            onSelectCaseFromGraph={(caseItem) => {
+              onSelectCase(caseItem, "board");
+            }}
+            manualRotOffset={manualRotOffset}
+            networkData={networkData}
+            networkFilter={networkFilter}
+            networkSearch={networkSearch}
+            selectedNetworkNodeId={selectedNetworkNode?.id ?? null}
+            selectedNetworkEdgeId={selectedNetworkEdge?.id ?? null}
+            networkLayoutResetVersion={networkLayoutResetVersion}
+            onSelectNetworkNode={(node) => {
+              setSelectedNetworkEdge(null);
+              setSelectedNetworkNode(node);
+            }}
+            onDoubleClickNetworkNode={(node, localPos) => {
+              setSelectedNetworkEdge(null);
+              setSelectedNetworkNode(node);
+              setFocusNodeTarget((prev) => ({
+                id: (prev?.id ?? 0) + 1,
+                x: localPos[0],
+                y: localPos[1],
+              }));
+            }}
+            onSelectNetworkEdge={(edge) => {
+              setSelectedNetworkEdge(edge);
+            }}
           />
         )}
 
@@ -565,7 +728,202 @@ export function InvestigationScene({
         onClose={handleCloseExpandedPaper}
       />
 
-      {viewMode === "board" && selectedNode === null && maxScrollX > 0.05 && graph && (
+      {isBoardFlipped &&
+        (viewMode === "board" || viewMode === "evidence") &&
+        activeCase &&
+        networkData && (
+          <>
+            <div
+              className="bng3d-toolbar"
+              data-no-pan="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+            >
+              <div className="bng3d-filters" role="tablist" aria-label="Network Graph Filters">
+                {NETWORK_FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={`bng3d-chip ${networkFilter === opt.key ? "active" : ""}`}
+                    onClick={() => setNetworkFilter(opt.key)}
+                  >
+                    {opt.dot && (
+                      <span className="bng3d-dot" style={{ backgroundColor: opt.dot }} />
+                    )}
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bng3d-tools">
+                <label className="bng3d-search">
+                  <Search size={12} />
+                  <input
+                    type="text"
+                    value={networkSearch}
+                    onChange={(e) => setNetworkSearch(e.target.value)}
+                    placeholder="Search node / IP / UPI..."
+                    aria-label="Search network graph nodes"
+                  />
+                  {networkSearch && (
+                    <button
+                      type="button"
+                      className="bng3d-search-clear"
+                      onClick={() => setNetworkSearch("")}
+                      aria-label="Clear search"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </label>
+
+                <label className="bng3d-rotate-slider" title="Rotate board angle">
+                  <span>Angle</span>
+                  <input
+                    type="range"
+                    min={-0.65}
+                    max={0.65}
+                    step={0.02}
+                    value={manualRotOffset}
+                    onChange={(e) => setManualRotOffset(parseFloat(e.target.value))}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  className="bng3d-btn"
+                  onClick={() => {
+                    setManualRotOffset(0);
+                    setNetworkLayoutResetVersion((v) => v + 1);
+                    setSelectedNetworkNode(null);
+                    setSelectedNetworkEdge(null);
+                    triggerZoom("fit");
+                  }}
+                  title="Reset node layout and fit all nodes"
+                >
+                  <RefreshCw size={12} />
+                  <span>Fit All</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="bng3d-btn bng3d-btn-primary"
+                  onClick={handleFlipBoard}
+                  title="Rotate back to Evidence Board"
+                >
+                  <RotateCw size={12} />
+                  <span>Back to Evidence Board</span>
+                </button>
+              </div>
+            </div>
+
+            {selectedNetworkEdge && (
+              <div className="bng3d-edge-toast" data-no-pan="true">
+                <span
+                  className="bng3d-dot"
+                  style={{ backgroundColor: selectedNetworkEdge.color }}
+                />
+                <strong>{selectedNetworkEdge.relationType}</strong>
+                <span className={`bng3d-sev sev-${selectedNetworkEdge.severity}`}>
+                  {selectedNetworkEdge.severity}
+                </span>
+                {selectedNetworkEdge.evidence && (
+                  <span className="bng3d-edge-ev">{selectedNetworkEdge.evidence}</span>
+                )}
+                <button
+                  type="button"
+                  className="bng3d-close-x"
+                  onClick={() => setSelectedNetworkEdge(null)}
+                  aria-label="Close relationship detail"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+
+            {selectedNetworkNode && (
+              <aside
+                className="bng3d-evidence-paper"
+                data-no-pan="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="bng3d-ep-head">
+                  <div className="bng3d-ep-title-row">
+                    <span
+                      className="bng3d-dot"
+                      style={{ backgroundColor: selectedNetworkNode.color }}
+                    />
+                    <span className="bng3d-ep-cat">
+                      {selectedNetworkNode.category.toUpperCase()}
+                    </span>
+                    <span className="bng3d-ep-src">
+                      {networkData.sourceMode === "backend_json"
+                        ? "board_nodes"
+                        : selectedNetworkNode.sourceRef ?? "Extracted Evidence"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="bng3d-close-x"
+                    onClick={() => setSelectedNetworkNode(null)}
+                    aria-label="Close evidence paper"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                <h4 className="bng3d-ep-label mono">{selectedNetworkNode.label}</h4>
+                {selectedNetworkNode.sublabel && (
+                  <div className="bng3d-ep-sub">{selectedNetworkNode.sublabel}</div>
+                )}
+
+                <div className="bng3d-ep-grid">
+                  {selectedNetworkNode.details.map((d) => (
+                    <div key={d.label} className="bng3d-ep-row">
+                      <span className="bng3d-ep-k">{d.label}</span>
+                      <span className={`bng3d-ep-v ${d.mono ? "mono" : ""}`}>
+                        {d.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {selectedNetworkNode.caseId &&
+                  selectedNetworkNode.caseId !== activeCase.id && (
+                    <button
+                      type="button"
+                      className="bng3d-btn bng3d-btn-primary"
+                      style={{ marginTop: 10, width: "100%", justifyContent: "center" }}
+                      onClick={() => {
+                        const target = cases.find(
+                          (c) => c.id === selectedNetworkNode.caseId
+                        );
+                        if (target) {
+                          setBoardFlipped(false);
+                          setSelectedNetworkNode(null);
+                          onSelectCase(target, "board");
+                        }
+                      }}
+                    >
+                      <ExternalLink size={12} />
+                      <span>Open Related Case Board</span>
+                    </button>
+                  )}
+
+                <div className="bng3d-ep-hint">
+                  Drag nodes directly on the board · Double-click a node to zoom in
+                </div>
+              </aside>
+            )}
+          </>
+        )}
+
+      {viewMode === "board" &&
+        !isBoardFlipped &&
+        selectedNode === null &&
+        maxScrollX > 0.05 &&
+        graph && (
         <div
           className="board-horizontal-nav"
           data-no-pan="true"
@@ -646,7 +1004,9 @@ export function InvestigationScene({
       <InvestigationNavigation
         viewpoint={viewMode}
         zoomScale={1}
+        isBoardFlipped={isBoardFlipped}
         onSetViewpoint={(vp) => onChangeViewpoint(vp)}
+        onFlipBoard={handleFlipBoard}
         onZoomIn={() => triggerZoom("in")}
         onZoomOut={() => triggerZoom("out")}
         onFitView={() => triggerZoom("fit")}
