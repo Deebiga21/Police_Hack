@@ -27,6 +27,9 @@ pub fn init(conn: &Connection) -> Result<()> {
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
+        CREATE INDEX IF NOT EXISTS cases_import_lookup ON cases(complaint_id, raw_url);
+        CREATE INDEX IF NOT EXISTS cases_domain_lookup ON cases(domain);
+
         CREATE TABLE IF NOT EXISTS domain_snapshots (
             id TEXT PRIMARY KEY,
             domain TEXT NOT NULL,

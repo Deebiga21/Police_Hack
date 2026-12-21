@@ -393,12 +393,11 @@ export function BoardPinboard({
         </div>
       </div>
 
-      {/* 1. Evidence Gallery (Grad-CAM) */}
       <section className="dock-card">
         <div className="dock-card-head">
           <ImageIcon size={14} />
-          <h4>Evidence Gallery (Grad-CAM)</h4>
-          <span className="advisory-tag">System — Not Verified</span>
+          <h4>Evidence</h4>
+          <span className="advisory-tag">System assessment — not verified</span>
         </div>
 
         <div className="evidence-preview-wrap">
@@ -1202,7 +1201,10 @@ export function BoardPinboard({
           <button
             type="button"
             className="btn-hitl-save"
-            disabled={saving || (!evidenceViewed && status === "Confirmed")}
+            disabled={saving || status === "Pending" ||
+              (status === "Confirmed" && /^(benign|undetermined)/i.test(category)) ||
+              (status === "Confirmed" && !evidenceViewed) ||
+              (category !== caseItem.website_risk.fraud_type && !remarks.trim())}
             onClick={handleSaveVerification}
           >
             <CheckCircle2 size={13} />

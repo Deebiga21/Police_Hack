@@ -83,6 +83,7 @@ impl From<&CaseRecord> for CaseExportRow {
             c.domain_intel.resolved_ips.join(", ")
         };
 
+        let partial = c.incomplete_capture();
         let mut ev_parts = Vec::new();
         if c.capture.screenshot_path.is_some() {
             ev_parts.push("Screenshot");
@@ -100,7 +101,7 @@ impl From<&CaseRecord> for CaseExportRow {
         Self {
             complaint_id: c.complaint_id.clone(),
             url: c.raw_url.clone(),
-            final_url: c.final_url.clone(),
+            final_url: if partial && c.capture.http_status.is_none() { "Not observed".into() } else { c.final_url.clone() },
             domain: c.domain.clone(),
             website_type: if c.website_risk.website_type.is_empty() {
                 "Undetermined".into()
@@ -163,7 +164,7 @@ impl From<&CaseRecord> for CaseExportRow {
                     .join("; ")
             },
             red_flag_percentage: c.website_risk.red_flag_percentage,
-            risk_level: format!("{:?}", c.website_risk.risk_level),
+            risk_level: c.assessment_level(),
             ai_confidence: c.website_risk.ai_confidence,
             evidence_available: format!(
                 "{} (SHA256: {})",
@@ -317,7 +318,9 @@ mod tests {
         let mut c = CaseRecord::default();
         c.complaint_id = "TN-NCRP-2026-0001".into();
         c.domain = "phish.test".into();
+        c.website_risk.fraud_type = "Benign / False Positive".into();
         let row = CaseExportRow::from(&c);
+        assert!(row.fraud_type.starts_with("Undetermined"));
         assert_eq!(EXPECTED_OUTPUT_HEADERS.len(), 24);
         assert_eq!(row.to_value_row().len(), 24);
     }

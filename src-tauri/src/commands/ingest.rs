@@ -119,7 +119,11 @@ fn allow_private_from_env() -> bool {
 
 fn map_flag_category(flag_code: &str) -> RedFlagCategory {
     let upper = flag_code.to_ascii_uppercase();
-    if upper.contains("PAY") || upper.contains("UPI") || upper.contains("CRYPTO") || upper.contains("CARD") {
+    if upper.contains("PAY")
+        || upper.contains("UPI")
+        || upper.contains("CRYPTO")
+        || upper.contains("CARD")
+    {
         RedFlagCategory::Payment
     } else if upper.contains("CORR") || upper.contains("SHARED") || upper.contains("CLUSTER") {
         RedFlagCategory::Correlation
@@ -137,7 +141,23 @@ fn map_flag_category(flag_code: &str) -> RedFlagCategory {
     }
 }
 
-fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
+fn level_for_score(score: f64) -> RiskLevel {
+    if score >= 75.0 {
+        RiskLevel::Critical
+    } else if score >= 50.0 {
+        RiskLevel::High
+    } else if score >= 25.0 {
+        RiskLevel::Medium
+    } else {
+        RiskLevel::Low
+    }
+}
+
+fn apply_sidecar_analysis(
+    case: &mut CaseRecord,
+    resp: AnalyzeUrlResponse,
+    configured: Option<&ScoringWeights>,
+) {
     if let Some(cc) = resp.contract_capture {
         case.capture = cc.capture;
         for upi in &cc.payment_intel.upi_ids {
@@ -152,12 +172,20 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
         if let Some(dns) = detail.dns {
             if !dns.a.is_empty() {
                 case.domain_intel.resolved_ips = dns.a;
+            } else if !dns.aaaa.is_empty() {
+                case.domain_intel.resolved_ips = dns.aaaa;
             }
             if !dns.ns.is_empty() {
                 case.domain_intel.nameservers = dns.ns;
             }
             if !dns.mx.is_empty() {
                 case.domain_intel.mx_records = dns.mx;
+            }
+            if dns.asn.is_some() {
+                case.domain_intel.asn = dns.asn;
+            }
+            if dns.hosting_org.is_some() {
+                case.domain_intel.hosting_org = dns.hosting_org;
             }
         }
         if let Some(whois) = detail.whois {
@@ -198,6 +226,22 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
                 }
             }
         }
+        if let Some(cap_meta) = detail.capture {
+            if let Some(url) = cap_meta.final_url.filter(|u| parse_http_url(u).is_ok()) {
+                case.final_url = url;
+            }
+            if let Some(pay_meta) = cap_meta.payment {
+                for link in pay_meta.candidate_payment_links {
+                    let trimmed = link.trim().to_string();
+                    if !trimmed.is_empty()
+                        && case.indicators.urls.len() < 10
+                        && !case.indicators.urls.contains(&trimmed)
+                    {
+                        case.indicators.urls.push(trimmed);
+                    }
+                }
+            }
+        }
     }
 
     let mut flags: Vec<WebsiteRedFlag> = resp
@@ -211,6 +255,21 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
         })
         .collect();
 
+    // Only replace rule contributions when officers have configured weights.
+    // Retain the independent lexical model contribution in the existing blend.
+    let mut board_score = resp.risk_score.unwrap_or_default();
+    if let Some(weights) = configured.filter(|_| !flags.is_empty()) {
+        for flag in &mut flags {
+            flag.weight = match flag.category {
+                RedFlagCategory::Content => weights.weight_content_red_flags,
+                RedFlagCategory::Domain => weights.weight_domain_age,
+                RedFlagCategory::Payment => weights.weight_payment_gateway,
+                RedFlagCategory::Correlation => weights.weight_lookalike,
+            };
+        }
+        board_score = flags.iter().map(|f| f.weight).sum::<f64>().min(100.0);
+    }
+
     let ml_available = resp
         .ml_assessment
         .as_ref()
@@ -222,13 +281,10 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
             category: RedFlagCategory::Domain,
             label: format!("ML URL Classifier ({ml_score:.0}/100)"),
             weight: (ml_score * 0.25).round(),
-            reason: format!(
-                "Scheme-invariant lexical GBDT risk score {ml_score:.0}/100"
-            ),
+            reason: format!("Scheme-invariant lexical GBDT risk score {ml_score:.0}/100"),
         });
     }
 
-    let board_score = resp.risk_score.unwrap_or(0.0);
     let effective_pct = if ml_available && ml_score >= 75.0 {
         board_score.max((board_score * 0.35 + ml_score * 0.65).round())
     } else if ml_available && ml_score <= 25.0 && board_score < 25.0 {
@@ -240,22 +296,17 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
     }
     .clamp(0.0, 100.0);
 
-    let risk_level = if effective_pct >= 75.0 {
-        RiskLevel::Critical
-    } else if effective_pct >= 50.0 {
-        RiskLevel::High
-    } else if effective_pct >= 25.0 {
-        RiskLevel::Medium
-    } else {
-        RiskLevel::Low
-    };
+    let risk_level = level_for_score(effective_pct);
 
     let fraud_type = if effective_pct < 25.0 {
         "Benign / False Positive".to_string()
     } else if !case.payment_intel.upi_ids.is_empty() || case.payment_intel.suspicious_indicator {
         "Phishing / Fake Utility Payment".to_string()
-    } else if flags.iter().any(|f| f.label.to_ascii_uppercase().contains("BRAND")) {
-        "Impersonation / Govt Portal".to_string()
+    } else if flags
+        .iter()
+        .any(|f| f.label.to_ascii_uppercase().contains("BRAND"))
+    {
+        "Suspected brand impersonation".to_string()
     } else {
         "Phishing / Suspected Fraud".to_string()
     };
@@ -266,9 +317,7 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
         "Suspect Web Portal".to_string()
     };
 
-    let ai_confidence = (resp.confidence.unwrap_or(0.75) * 100.0)
-        .max(if ml_available { 85.0 } else { 50.0 })
-        .clamp(15.0, 99.0);
+    let ai_confidence = (resp.confidence.unwrap_or_default() * 100.0).clamp(0.0, 100.0);
 
     case.website_risk = WebsiteRisk {
         website_type,
@@ -279,12 +328,52 @@ fn apply_sidecar_analysis(case: &mut CaseRecord, resp: AnalyzeUrlResponse) {
         risk_level,
         ..Default::default()
     };
+}
 
-    if let Some(summary) = resp.case_summary {
-        if case.verification.reviewer_remarks.is_empty() && !summary.trim().is_empty() {
-            case.verification.reviewer_remarks = summary;
-        }
+// Import identity is scoped to a complaint. A second complaint about the same URL
+// is independent evidence. Explicit scans use fresh IDs and can create new captures.
+fn prior_import(conn: &Connection, case: &CaseRecord) -> Result<Option<CaseRecord>> {
+    if case.complaint_id.is_empty() {
+        return Ok(None);
     }
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM cases WHERE complaint_id=?1 AND raw_url=?2
+         AND id NOT IN ('demo-case-001','demo-case-002','demo-case-003')
+         ORDER BY rowid DESC LIMIT 1",
+            (&case.complaint_id, &case.raw_url),
+            |r| r.get(0),
+        )
+        .optional()?;
+    match id {
+        Some(id) => get_case(conn, &id),
+        None => Ok(None),
+    }
+}
+
+fn persist_import(conn: &mut Connection, case: &mut CaseRecord) -> Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(existing) = prior_import(&tx, case)? {
+        *case = existing;
+        return Ok(());
+    }
+    if !case.domain.is_empty()
+        && case.intel_status == IntelStatus::New
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cases WHERE domain=?1 AND id NOT LIKE 'demo-case-%')",
+            [&case.domain],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        case.intel_status = IntelStatus::PreviouslyReported;
+    }
+    if case.incomplete_capture() {
+        case.website_risk.website_type = "Partial analysis".into();
+        case.website_risk.fraud_type = case.assessment_category().to_owned();
+    }
+    insert_case(&tx, case)?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Parses an NCRP CSV/XLSX locally, checks local blacklist, saves cases offline,
@@ -313,9 +402,11 @@ pub fn ingest_ncrp_file(file_path: String, state: State<'_, AppState>) -> Result
 pub async fn ingest_ncrp_bytes(
     file_name: String,
     file_bytes: Vec<u8>,
+    allow_online_once: Option<bool>,
     window: tauri::Window,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<CaseRecord>> {
+    let offline = state.offline_mode.load(Ordering::Relaxed) && !allow_online_once.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         let mut cases = parse_ncrp_bytes(&file_name, &file_bytes)?;
         let conn = open_db()?;
@@ -352,8 +443,9 @@ pub async fn ingest_ncrp_bytes(
 pub async fn analyze_single_url(
     url: String,
     complaint_id: Option<String>,
+    allow_online_once: Option<bool>,
     window: tauri::Window,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<CaseRecord> {
     let trimmed = url.trim().to_string();
     if trimmed.is_empty() {

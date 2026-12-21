@@ -44,16 +44,31 @@ UPI_RE = re.compile(
 )
 GATEWAYS = (
     "razorpay.com",
+    "checkout.razorpay.com",
     "payu.in",
+    "secure.payu.in",
     "cashfree.com",
     "ccavenue.com",
     "instamojo.com",
     "billdesk.com",
     "stripe.com",
+    "js.stripe.com",
     "paypal.com",
+    "paypalobjects.com",
     "phonepe.com",
+    "mercury.phonepe.com",
     "paytm.in",
     "securegw.paytm.in",
+    "pay.google.com",
+    "payments.google.com",
+    "juspay.in",
+    "api.juspay.in",
+    "easebuzz.in",
+    "bharatpe.com",
+)
+PAYMENT_LINK_RE = re.compile(
+    r"/(?:pay|payment|payments|checkout|subscribe|subscription|premium|pricing|plans?|billing|donate|recharge|upi|order|cart|buy)\b",
+    re.I,
 )
 CRYPTO_RE = re.compile(
     r"\b(?:bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b"
@@ -287,8 +302,17 @@ def is_public(host: str) -> bool:
 
 
 def resolve_dns(host: str) -> dict:
-    """Resolve A, AAAA, NS, MX records and minimum TTL via dnspython."""
-    out = {"status": "ERROR", "a": [], "aaaa": [], "ns": [], "mx": [], "min_ttl": None}
+    """Resolve A, AAAA, NS, MX records, minimum TTL, ASN, and Hosting Org via dnspython + OS fallback."""
+    out: dict = {
+        "status": "ERROR",
+        "a": [],
+        "aaaa": [],
+        "ns": [],
+        "mx": [],
+        "min_ttl": None,
+        "asn": None,
+        "hosting_org": None,
+    }
     if not host:
         return out
     res = dns.resolver.Resolver()
@@ -305,6 +329,62 @@ def resolve_dns(host: str) -> dict:
             out[key] = sorted(set(vals))
         except (dns.exception.DNSException, ValueError):
             continue
+
+    # OS resolver fallback if dnspython returned no A/AAAA records
+    if not out["a"] and not out["aaaa"]:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            v4, v6 = set(), set()
+            for info in infos:
+                ip_str = info[4][0].split("%")[0]
+                if ":" in ip_str:
+                    v6.add(ip_str)
+                else:
+                    v4.add(ip_str)
+            if v4:
+                out["a"] = sorted(v4)
+                any_ok = True
+            if v6:
+                out["aaaa"] = sorted(v6)
+                any_ok = True
+        except OSError:
+            pass
+
+    # Passive ASN & Hosting Org lookup via Team Cymru DNS TXT (no extra HTTP/API keys)
+    first_ip = out["a"][0] if out["a"] else None
+    if first_ip:
+        try:
+            parts = first_ip.split(".")
+            if len(parts) == 4:
+                rev_ip = ".".join(reversed(parts))
+                origin_ans = res.resolve(f"{rev_ip}.origin.asn.cymru.com", "TXT")
+                for r in origin_ans:
+                    txt = str(r).strip('"')
+                    asn_num = txt.split("|")[0].strip().split()[0]
+                    if asn_num.isdigit():
+                        out["asn"] = f"AS{asn_num}"
+                        try:
+                            as_ans = res.resolve(f"AS{asn_num}.asn.cymru.com", "TXT")
+                            for ar in as_ans:
+                                atxt = str(ar).strip('"')
+                                fields = [f.strip() for f in atxt.split("|")]
+                                if len(fields) >= 5 and fields[4]:
+                                    out["hosting_org"] = fields[4]
+                                    break
+                        except (dns.exception.DNSException, ValueError):
+                            pass
+                        break
+        except (dns.exception.DNSException, ValueError):
+            pass
+
+        if not out["hosting_org"]:
+            try:
+                rdns, _, _ = socket.gethostbyaddr(first_ip)
+                if rdns:
+                    out["hosting_org"] = rdns
+            except OSError:
+                pass
+
     if any_ok:
         out["status"] = "OK"
         out["min_ttl"] = min(ttls) if ttls else None
@@ -352,6 +432,7 @@ def inspect_tls(host: str, port: int = 443, scheme: str = "https") -> dict:
         "status": "NO_TLS" if scheme == "http" else "ERROR",
         "issuer_org": None,
         "issuer_cn": None,
+        "not_after": None,
         "cert_age_days": None,
         "hostname_match": None,
         "is_self_signed": False,
@@ -378,6 +459,7 @@ def inspect_tls(host: str, port: int = 443, scheme: str = "https") -> dict:
         now = datetime.now(timezone.utc)
         nb = cert.not_valid_before_utc
         na = cert.not_valid_after_utc
+        out["not_after"] = na.isoformat()
         out["cert_age_days"] = max(0, (now - nb).days)
         out["is_expired"] = now > na
         out["is_self_signed"] = cert.issuer == cert.subject
@@ -513,7 +595,28 @@ def payment_intel(
     payees = [p for u in [*upi_links, *qr_payloads] if u.lower().startswith("upi://") for p in parse_qs(urlsplit(u).query).get("pa", [])]
     payee_names = [n for u in [*upi_links, *qr_payloads] if u.lower().startswith("upi://") for n in parse_qs(urlsplit(u).query).get("pn", [])]
     upi_ids = sorted({m.group(0).lower() for m in UPI_RE.finditer(text)} | {p.lower() for p in payees})
-    gateway = next((g for g in GATEWAYS for h in sorted(hosts) if h == g or h.endswith("." + g)), None)
+    link_hosts = {urlsplit(u).hostname or "" for u in links if u.lower().startswith(("http://", "https://"))}
+    all_hosts = {h.lower() for h in (*hosts, *link_hosts) if h}
+    gateway = next((g for g in GATEWAYS for h in sorted(all_hosts) if h == g or h.endswith("." + g)), None)
+
+    norm_self = (url or "").strip().rstrip("/").lower()
+    candidate_payment_links: list[str] = []
+    seen_candidates: set[str] = set()
+    for raw_link in links:
+        if not isinstance(raw_link, str) or not raw_link.lower().startswith(("http://", "https://")):
+            continue
+        clean_link = raw_link.strip()
+        if clean_link.rstrip("/").lower() == norm_self or clean_link in seen_candidates:
+            continue
+        parsed_link = urlsplit(clean_link)
+        lhost = (parsed_link.hostname or "").lower()
+        is_gw = any(lhost == g or lhost.endswith("." + g) for g in GATEWAYS)
+        if is_gw or PAYMENT_LINK_RE.search(parsed_link.path or ""):
+            seen_candidates.add(clean_link)
+            candidate_payment_links.append(clean_link)
+            if len(candidate_payment_links) >= 5:
+                break
+
     low = text.lower()
     page_host = (urlsplit(url).hostname or "").lower()
 
@@ -818,6 +921,7 @@ async def capture(url: str, timeout_ms: int = TIMEOUT_MS) -> dict:
                     await page.wait_for_load_state("networkidle", timeout=min(8000, timeout_ms))
                 except PWTimeout:
                     pass
+                await asyncio.sleep(2.0)
             except PWTimeout:
                 failed = ("Timeout", "Navigation timed out")
             except PWError as e:

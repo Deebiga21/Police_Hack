@@ -1,3 +1,4 @@
+import { categoryLabel, riskLabel } from "../../services/evidence";
 import { useState } from "react";
 import { CheckCircle2, ExternalLink, FolderOpen } from "lucide-react";
 import type { CaseRecord } from "../../types/kavalan";
@@ -59,7 +60,7 @@ export function InteractiveCaseFolder({
         </div>
 
         <div className="folder-domain">{caseItem.domain}</div>
-        <div className="folder-category">{caseItem.website_risk.fraud_type}</div>
+        <div className="folder-category">{categoryLabel(caseItem)}</div>
 
         <div className="folder-footer-meta">
           <span>{caseItem.website_risk.red_flag_percentage}% risk</span>
@@ -76,7 +77,7 @@ export function InteractiveCaseFolder({
             <span>{caseItem.raw_url}</span>
           </div>
           <div className="fht-meta">
-            {caseItem.website_risk.risk_level} ({caseItem.website_risk.red_flag_percentage}%) •{" "}
+            {riskLabel(caseItem)} ({caseItem.website_risk.red_flag_percentage}%) •{" "}
             {caseItem.verification.status}
           </div>
         </div>

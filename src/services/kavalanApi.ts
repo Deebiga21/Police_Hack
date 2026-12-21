@@ -150,32 +150,45 @@ function isMockPrivateUrl(urlStr: string): string | null {
   }
 }
 
-export async function ingestNcrpFile(filePath: string): Promise<CaseRecord[]> {
+export async function ingestNcrpFile(
+  filePath: string,
+  allowOnlineOnce?: boolean
+): Promise<CaseRecord[]> {
   return callTauriStrict<CaseRecord[]>(
     "ingest_ncrp_file",
-    { file_path: filePath },
+    { file_path: filePath, allow_online_once: allowOnlineOnce ?? false },
     () => mockIngestRecord(filePath)
   );
 }
 
 export async function ingestNcrpUpload(
   fileName: string,
-  fileBytes: number[]
+  fileBytes: number[],
+  allowOnlineOnce?: boolean
 ): Promise<CaseRecord[]> {
   return callTauriWithFallback<CaseRecord[]>(
     "ingest_ncrp_bytes",
-    { file_name: fileName, file_bytes: fileBytes },
+    {
+      file_name: fileName,
+      file_bytes: fileBytes,
+      allow_online_once: allowOnlineOnce ?? false,
+    },
     () => mockIngestRecord(fileName)
   );
 }
 
 export async function analyzeSingleUrl(
   url: string,
-  complaintId?: string
+  complaintId?: string,
+  allowOnlineOnce?: boolean
 ): Promise<CaseRecord> {
   return callTauriWithFallback<CaseRecord>(
     "analyze_single_url",
-    { url, complaint_id: complaintId ?? null },
+    {
+      url,
+      complaint_id: complaintId ?? null,
+      allow_online_once: allowOnlineOnce ?? false,
+    },
     () => {
       const normalized = url.includes("://") ? url.trim() : `https://${url.trim()}`;
       let host = normalized;
@@ -2177,4 +2190,25 @@ export async function createKavalanQwenAlias(): Promise<string> {
     throw new Error("Creating model alias requires Tauri desktop runtime.");
   }
   return invoke<string>("create_kavalan_qwen_alias", {});
+}
+
+let mockOfflineMode = true;
+
+export async function getNetworkMode(): Promise<boolean> {
+  return callTauriWithFallback<boolean>(
+    "get_network_mode",
+    {},
+    () => mockOfflineMode
+  );
+}
+
+export async function setNetworkMode(offline: boolean): Promise<boolean> {
+  return callTauriWithFallback<boolean>(
+    "set_network_mode",
+    { offline },
+    () => {
+      mockOfflineMode = offline;
+      return offline;
+    }
+  );
 }

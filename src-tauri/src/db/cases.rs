@@ -54,7 +54,8 @@ pub fn list_cases(conn: &Connection) -> Result<Vec<CaseRecord>> {
         "SELECT id, complaint_id, raw_url, final_url, domain, indicators, intel_status,
             blacklist_status, blacklist_source, blacklist_intel, capture, domain_intel, payment_intel,
             website_risk, related_domains, verification, schema_version FROM cases
-         ORDER BY created_at DESC"
+         WHERE ?1 OR id NOT IN ('demo-case-001','demo-case-002','demo-case-003')
+         ORDER BY created_at DESC, rowid DESC"
     )?;
     let rows = stmt.query_map([], |row| {
         let bl_raw: String = row.get(9)?;

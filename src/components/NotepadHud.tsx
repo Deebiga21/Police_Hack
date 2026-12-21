@@ -24,8 +24,23 @@ interface NotepadEntry {
   capture?: SidecarCaptureRecord | null;
 }
 
+export type InternetPermissionDecision =
+  | "allow_once"
+  | "online"
+  | "offline"
+  | "cancel";
+
 interface NotepadHudProps {
   activeCase: CaseRecord | null;
+  offlineMode: boolean;
+  onRequestInternetForPrompt?: (
+    prompt: string,
+    extractedUrl: string | null
+  ) => Promise<InternetPermissionDecision>;
+  onAnalyzeUrlFromChat?: (
+    url: string,
+    allowOnlineOnce: boolean
+  ) => Promise<CaseRecord>;
 }
 
 const QUICK_PROMPTS = [
@@ -34,7 +49,9 @@ const QUICK_PROMPTS = [
   "Can I draft Sec 79(3)(b) notice?",
 ];
 
-export function NotepadHud({ activeCase }: NotepadHudProps) {
+export function NotepadHud({
+  activeCase,
+}: NotepadHudProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -279,6 +296,7 @@ export function NotepadHud({ activeCase }: NotepadHudProps) {
                 key={q}
                 type="button"
                 className="notepad-chip"
+                disabled={sending}
                 onClick={() => void submitPrompt(q)}
               >
                 {q}

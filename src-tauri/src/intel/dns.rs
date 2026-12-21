@@ -1,12 +1,18 @@
 use hickory_resolver::proto::rr::RecordType;
 use hickory_resolver::Resolver;
+use std::net::ToSocketAddrs;
 
 pub fn resolve_a(domain: &str) -> Result<Vec<String>, String> {
-    let resolver = Resolver::from_system_conf()
-        .map_err(|e| format!("resolver config: {e}"))?;
-    let response = resolver.lookup_ip(domain)
+    let addrs = format!("{domain}:80")
+        .to_socket_addrs()
         .map_err(|e| format!("DNS A lookup failed for {domain}: {e}"))?;
-    let ips: Vec<String> = response.iter().map(|ip| ip.to_string()).collect();
+    let mut ips = Vec::new();
+    for addr in addrs {
+        let ip = addr.ip().to_string();
+        if !ips.contains(&ip) {
+            ips.push(ip);
+        }
+    }
     Ok(ips)
 }
 
@@ -20,21 +26,36 @@ pub fn resolve_aaaa(domain: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn resolve_ns(domain: &str) -> Result<Vec<String>, String> {
-    let resolver = Resolver::from_system_conf()
-        .map_err(|e| format!("resolver config: {e}"))?;
-    let response = resolver.ns_lookup(domain)
-        .map_err(|e| format!("DNS NS lookup failed for {domain}: {e}"))?;
-    let nss: Vec<String> = response.iter().map(|ns| ns.to_string()).collect();
-    Ok(nss)
+    let domain = domain.to_string();
+    std::thread::spawn(move || {
+        let resolver =
+            Resolver::from_system_conf().map_err(|e| format!("resolver config: {e}"))?;
+        let response = resolver
+            .ns_lookup(domain.as_str())
+            .map_err(|e| format!("DNS NS lookup failed for {domain}: {e}"))?;
+        let nss: Vec<String> = response.iter().map(|ns| ns.to_string()).collect();
+        Ok(nss)
+    })
+    .join()
+    .map_err(|_| "DNS NS lookup thread panicked".to_string())?
 }
 
 pub fn resolve_mx(domain: &str) -> Result<Vec<String>, String> {
-    let resolver = Resolver::from_system_conf()
-        .map_err(|e| format!("resolver config: {e}"))?;
-    let response = resolver.mx_lookup(domain)
-        .map_err(|e| format!("DNS MX lookup failed for {domain}: {e}"))?;
-    let mxs: Vec<String> = response.iter().map(|mx| mx.exchange().to_string()).collect();
-    Ok(mxs)
+    let domain = domain.to_string();
+    std::thread::spawn(move || {
+        let resolver =
+            Resolver::from_system_conf().map_err(|e| format!("resolver config: {e}"))?;
+        let response = resolver
+            .mx_lookup(domain.as_str())
+            .map_err(|e| format!("DNS MX lookup failed for {domain}: {e}"))?;
+        let mxs: Vec<String> = response
+            .iter()
+            .map(|mx| mx.exchange().to_string())
+            .collect();
+        Ok(mxs)
+    })
+    .join()
+    .map_err(|_| "DNS MX lookup thread panicked".to_string())?
 }
 
 pub fn resolve_cname(domain: &str) -> Result<Vec<String>, String> {
@@ -152,5 +173,15 @@ mod tests {
             detect_cdn_proxy(&["ns1.example-host.test".into()], &[], Some("Example Hosting"), None),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn resolve_a_does_not_panic_inside_tokio_runtime() {
+        let res = resolve_a_sync("localhost");
+        assert!(res.is_ok(), "expected localhost resolution to succeed: {res:?}");
+        let joined = tokio::task::spawn_blocking(|| resolve_a_sync("localhost"))
+            .await
+            .expect("spawn_blocking should not panic");
+        assert!(joined.is_ok());
     }
 }

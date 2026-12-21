@@ -78,6 +78,10 @@ class AnalyzeUrlRequest(BaseModel):
     use_llm: bool = True
 
 
+class ScoreUrlRequest(BaseModel):
+    url: str = Field(min_length=4, max_length=2048)
+
+
 class TlsRequest(BaseModel):
     domain: str = Field(min_length=1, max_length=255)
     port: int = Field(default=443, ge=1, le=65535)
@@ -209,6 +213,7 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
             "suspicious_indicator": suspicious,
             "illegal_gateway_indicator": illegal_ind,
             "upi_ids": upi_ids,
+            "candidate_payment_links": pay.get("candidate_payment_links") or [],
             "qr_image_path": rec.get("qr_image_path"),
             "payment_red_flags": payment_red_flags,
             "payment_risk_score": min(100.0, len(payment_red_flags) * 20.0),
@@ -266,6 +271,80 @@ async def analyze_url_endpoint(body: AnalyzeUrlRequest):
         }
 
 
+@app.post("/score-url")
+def score_url_offline_endpoint(body: ScoreUrlRequest):
+    """Offline air-gapped lexical ML scoring — zero outbound network requests."""
+    from urllib.parse import urlsplit
+    import url_scorer
+
+    raw = body.url.strip()
+    if not raw.startswith(("http://", "https://")):
+        raw = f"https://{raw}"
+    host = (urlsplit(raw).hostname or "").strip().lower()
+    if not host:
+        raise HTTPException(422, "Invalid URL host")
+
+    ml_raw = url_scorer.score_url(raw)
+    ml_score = float(ml_raw.get("ml_risk_score") or 0.0) if isinstance(ml_raw, dict) else 0.0
+    ml_prob = ml_raw.get("ml_prob") if isinstance(ml_raw, dict) else None
+    ml_available = bool(ml_raw.get("available")) if isinstance(ml_raw, dict) else False
+
+    feats = cap.domain_features(host)
+    brands = cap.match_brands(host)
+    red_flags: list[dict[str, Any]] = []
+    if feats.get("tld_risk") == "high":
+        red_flags.append({
+            "flag": "SUSPICIOUS_TLD",
+            "weight": 15.0,
+            "evidence": f"High-risk TLD .{feats.get('tld')}",
+            "source": "OFFLINE_RULE",
+        })
+    if feats.get("lure_keywords"):
+        red_flags.append({
+            "flag": "LURE_KEYWORDS",
+            "weight": 12.0,
+            "evidence": f"Lure keywords in host: {', '.join(feats['lure_keywords'][:5])}",
+            "source": "OFFLINE_RULE",
+        })
+    for m in (brands.get("matches") or [])[:2]:
+        red_flags.append({
+            "flag": "BRAND_IMPERSONATION",
+            "weight": 25.0,
+            "evidence": f"Lookalike of {m.get('brand')} ({', '.join(m.get('signals') or [])})",
+            "source": "OFFLINE_RULE",
+        })
+
+    rule_score = min(100.0, sum(f["weight"] for f in red_flags))
+    combined = max(ml_score, rule_score) if ml_available else rule_score
+    risk_level = (
+        "Critical" if combined >= 75 else
+        "High" if combined >= 50 else
+        "Medium" if combined >= 25 else
+        "Low"
+    )
+    return {
+        "source": "OFFLINE_ML",
+        "case_summary": (
+            f"Offline air-gapped lexical assessment for {host}: ML score {ml_score:.0f}/100, "
+            f"{len(red_flags)} rule signals. No outbound DNS/WHOIS/TLS/browser requests were made."
+        ),
+        "risk_score": round(combined, 1),
+        "risk_level": risk_level,
+        "confidence": 0.78 if ml_available else 0.5,
+        "ml_risk_score": ml_score,
+        "ml_assessment": {
+            "available": ml_available,
+            "ml_prob": ml_prob,
+            "ml_risk_score": ml_score,
+            "model_name": (ml_raw or {}).get("model_name") if isinstance(ml_raw, dict) else None,
+            "calibration": (ml_raw or {}).get("calibration") if isinstance(ml_raw, dict) else None,
+        },
+        "red_flags": red_flags,
+        "analysis": None,
+        "contract_capture": None,
+    }
+
+
 @app.post("/tls")
 async def tls_endpoint(body: TlsRequest):
     try:
@@ -294,13 +373,21 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
 
     capture = case.get("capture") or {}
     domain_intel = case.get("domain_intel") or {}
-    risk = case.get("website_risk") or {}
     sha = (capture.get("screenshot_sha256") or "").strip()
     raw_shot_path = (capture.get("screenshot_path") or "").strip() or None
     shot_path = str(_ensure_confined_path(raw_shot_path)) if raw_shot_path else None
 
     echoed = (verification.get("screenshot_sha256_echo") or "").strip()
-    if sha and echoed and echoed.lower() != sha.lower():
+    category = (verification.get("verified_category") or "").strip()
+    if not category or category.lower().startswith(("benign", "undetermined")):
+        raise notice_gen.NoticeError("VALIDATION_ERROR", "A verified fraud category is required", {"gate": "H1"}, 400)
+    if (verification.get("screenshot_viewed") is not True or not verification.get("capture_id")
+            or not shot_path or not sha or not echoed or capture.get("status") != "Success"):
+        raise notice_gen.NoticeError("VALIDATION_ERROR", "Reviewed capture and hash required", {"gate": "H2"}, 400)
+    iss = body.issuing_officer
+    if not iss or not iss.name.strip() or iss.rank_code.upper() not in {"DIG", "IG", "ADGP", "DGP"}:
+        raise notice_gen.NoticeError("VALIDATION_ERROR", "Authorised issuer required", {"gate": "H5"}, 400)
+    if echoed.lower() != sha.lower():
         raise notice_gen.NoticeError(
             "EVIDENCE_HASH_MISMATCH",
             "H2: echoed screenshot_sha256 does not match capture hash",
@@ -314,19 +401,13 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
     complaint_id = str(case.get("complaint_id") or "NCRP-UNKNOWN")
     case_id = str(case.get("id") or f"CASE-{complaint_id}")
     na = "Not available"
-    category = verification.get("verified_category") or risk.get("fraud_type") or "Cyber Fraud"
 
     default_hours = int(os.getenv("KAVALAN_COMPLIANCE_WINDOW_HOURS", "3"))
     hours = body.compliance_window_hours if body.compliance_window_hours is not None else default_hours
 
-    iss = body.issuing_officer
-    iss_name = iss.name if iss else "Authorised Issuing Officer"
-    iss_rank = (
-        notice_gen.RANK_LABELS.get(iss.rank_code.upper(), iss.rank_code)
-        if iss
-        else "Deputy Inspector General of Police"
-    )
-    iss_desig = iss.designation if iss else "DIG, Cyber Crime Wing"
+    iss_name = iss.name
+    iss_rank = notice_gen.RANK_LABELS[iss.rank_code.upper()]
+    iss_desig = iss.designation
 
     captured_at_raw = capture.get("captured_at")
     ph = {

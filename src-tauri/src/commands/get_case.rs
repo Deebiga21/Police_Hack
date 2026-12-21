@@ -81,7 +81,7 @@ pub fn get_capture_screenshot(case_id: String) -> Result<Option<String>> {
     };
 
     if raw_path.starts_with("data:image/") {
-        return Ok(Some(raw_path.to_string()));
+        return Ok(None);
     }
 
     let Ok(canon) = std::fs::canonicalize(Path::new(raw_path)) else {
@@ -117,6 +117,11 @@ pub fn get_capture_screenshot(case_id: String) -> Result<Option<String>> {
     }
 
     let bytes = std::fs::read(&canon)?;
+    use sha2::{Digest, Sha256};
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    if !case_rec.capture.screenshot_sha256.as_deref().is_some_and(|h| hash.eq_ignore_ascii_case(h)) {
+        return Err(KavalanError::EvidenceTampered("Screenshot failed SHA-256 verification".into()));
+    }
     let b64 = encode_base64(&bytes);
     Ok(Some(format!("data:{mime};base64,{b64}")))
 }

@@ -1,4 +1,4 @@
-use crate::contracts::case_record::CaseRecord;
+use crate::contracts::case_record::{CaseRecord, VerificationStatus};
 use crate::db::cases::get_case;
 use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
@@ -149,7 +149,7 @@ pub fn set_notepad_online(enabled: bool, state: State<'_, super::ingest::AppStat
 pub fn ask_notepad_agent(
     case_id: Option<String>,
     prompt: String,
-    state: State<'_, super::ingest::AppState>,
+    _state: State<'_, super::ingest::AppState>,
 ) -> Result<NotepadResponse> {
     let online_enabled = {
         let mut gate = state
@@ -354,36 +354,132 @@ pub fn execute_approved_inspection(
         pending_inspection: None,
         inspection_result: Some(record),
     })
+    .await
+    .map_err(|e| KavalanError::Internal(format!("ask_notepad_agent join error: {e}")))?
 }
 
 fn format_case_context(c: &CaseRecord) -> String {
+    let conf_pct = if c.website_risk.ai_confidence <= 1.0 {
+        (c.website_risk.ai_confidence * 100.0).round()
+    } else {
+        c.website_risk.ai_confidence.round()
+    };
+    let web_flags = if c.website_risk.website_red_flags.is_empty() {
+        "None".to_string()
+    } else {
+        c.website_risk
+            .website_red_flags
+            .iter()
+            .map(|f| format!("{:?} {} (+{:.0}): {}", f.category, f.label, f.weight, f.reason))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let pay_flags = if c.payment_intel.payment_red_flags.is_empty() {
+        "None".to_string()
+    } else {
+        c.payment_intel
+            .payment_red_flags
+            .iter()
+            .map(|f| format!("{} (+{:.0}): {}", f.label, f.weight, f.reason))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+
     format!(
         "Case ID: {}\n\
          Complaint ID: {}\n\
+         URL: {}\n\
+         Final URL: {}\n\
          Domain: {}\n\
-         URLs: {}\n\
-         Emails: {}\n\
-         Phones: {}\n\
+         Blacklist Status: {:?} (Source: {})\n\
+         Domain Age (days): {}\n\
+         Registrar: {}\n\
+         Created: {} | Expires: {}\n\
+         Resolved IPs: {}\n\
+         Hosting Org: {} | ASN: {}\n\
+         Nameservers: {}\n\
+         MX Records: {}\n\
+         TLS Issuer: {} | Valid To: {}\n\
+         Capture Status: {:?} | HTTP: {} | Title: {}\n\
+         Capture SHA-256: {}\n\
+         Payment Modes: {} | Gateway: {} | Anonymous: {} | Suspicious: {}\n\
          UPI IDs: {}\n\
-         Blacklist Status: {:?}\n\
-         Risk Level: {:?}\n\
-         Payment Risk Score: {:.1}%\n\
-         Red Flag Percentage: {:.1}%\n\
-         Fraud Type: {}\n\
-         Verification: {:?}\n",
+         Payment Red Flags: {}\n\
+         Website Type: {} | Fraud Type: {}\n\
+         Risk Level: {} | Red-Flag %: {:.1}% | AI Confidence: {:.0}%\n\
+         Website Red Flags: {}\n\
+         Emails: {} | Phones: {}\n\
+         Verification: {:?} | Category: {} | Recommended Action: {:?}\n\
+         Reviewer Remarks: {}\n",
         c.id,
         c.complaint_id,
+        c.raw_url,
+        c.final_url,
         c.domain,
-        c.indicators.urls.join(", "),
+        c.blacklist_status,
+        c.blacklist_source.as_deref().unwrap_or("None"),
+        c.domain_intel
+            .domain_age_days
+            .map(|d| d.to_string())
+            .unwrap_or_else(|| "Unknown".to_string()),
+        c.domain_intel.registrar.as_deref().unwrap_or("Unknown"),
+        c.domain_intel.created_at.as_deref().unwrap_or("Unknown"),
+        c.domain_intel.expires_at.as_deref().unwrap_or("Unknown"),
+        if c.domain_intel.resolved_ips.is_empty() {
+            "None".to_string()
+        } else {
+            c.domain_intel.resolved_ips.join(", ")
+        },
+        c.domain_intel.hosting_org.as_deref().unwrap_or("Unknown"),
+        c.domain_intel.asn.as_deref().unwrap_or("Unknown"),
+        if c.domain_intel.nameservers.is_empty() {
+            "None".to_string()
+        } else {
+            c.domain_intel.nameservers.join(", ")
+        },
+        if c.domain_intel.mx_records.is_empty() {
+            "None".to_string()
+        } else {
+            c.domain_intel.mx_records.join(", ")
+        },
+        c.domain_intel.ssl_issuer.as_deref().unwrap_or("Unavailable"),
+        c.domain_intel.ssl_valid_to.as_deref().unwrap_or("Unavailable"),
+        c.capture.status,
+        c.capture
+            .http_status
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "N/A".to_string()),
+        c.capture.page_title.as_deref().unwrap_or("Unavailable"),
+        c.capture
+            .screenshot_sha256
+            .as_deref()
+            .unwrap_or("Not captured"),
+        if c.payment_intel.modes.is_empty() {
+            "None detected".to_string()
+        } else {
+            c.payment_intel.modes.join(", ")
+        },
+        c.payment_intel.gateway.as_deref().unwrap_or("None"),
+        if c.payment_intel.anonymous_indicator { "Yes" } else { "No" },
+        if c.payment_intel.suspicious_indicator { "Yes" } else { "No" },
+        if c.payment_intel.upi_ids.is_empty() {
+            "None".to_string()
+        } else {
+            c.payment_intel.upi_ids.join(", ")
+        },
+        pay_flags,
+        c.website_risk.website_type,
+        c.assessment_category(),
+        c.assessment_level(),
+        c.website_risk.red_flag_percentage,
+        conf_pct,
+        web_flags,
         c.indicators.emails.join(", "),
         c.indicators.phones.join(", "),
-        c.indicators.upi_ids.join(", "),
-        c.blacklist_status,
-        c.website_risk.risk_level,
-        c.payment_intel.payment_risk_score,
-        c.website_risk.red_flag_percentage,
-        c.website_risk.fraud_type,
-        c.verification.status
+        c.verification.status,
+        c.verification.verified_category.as_deref().unwrap_or("Pending"),
+        c.verification.action_recommended,
+        c.verification.reviewer_remarks,
     )
 }
 

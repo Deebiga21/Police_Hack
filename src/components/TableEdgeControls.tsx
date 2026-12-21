@@ -1,3 +1,4 @@
+import { categoryLabel, captureLabel, hasCapture } from "../services/evidence";
 import { useRef, useState } from "react";
 import {
   AlertCircle,
@@ -79,7 +80,7 @@ export function TableEdgeControls({
       const bytes = Array.from(new Uint8Array(buf));
       await onIngestFile(file.name, bytes);
     } catch (err) {
-      setIngestError(err instanceof Error ? err.message : "Failed to ingest NCRP file");
+      setIngestError(err instanceof Error ? err.message : typeof err === "string" ? err : "Failed to ingest NCRP file");
     } finally {
       setIngesting(false);
       e.target.value = "";
@@ -206,16 +207,16 @@ export function TableEdgeControls({
               </div>
 
               <div className="queue-domain">{c.domain}</div>
-              <div className="queue-summary">{c.website_risk.fraud_type}</div>
+              <div className="queue-summary">{categoryLabel(c)}</div>
 
               <div className="queue-footer">
                 <span>
-                  {c.capture.captured_at
+                  {hasCapture(c) && c.capture.captured_at
                     ? new Date(c.capture.captured_at).toLocaleTimeString([], {
                         hour: "2-digit",
                         minute: "2-digit",
                       })
-                    : c.capture.status}
+                    : captureLabel(c)}
                 </span>
                 <span>{c.website_risk.red_flag_percentage}% risk</span>
               </div>

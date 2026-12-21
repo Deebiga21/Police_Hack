@@ -28,6 +28,7 @@ pub fn run() {
             notepad_gate: std::sync::Mutex::new(commands::ask_notepad::NotepadGateState::default()),
             batch_gate: std::sync::Mutex::new(commands::ingest::BatchGateState::default()),
             active_officer_id: std::sync::Mutex::new("officer-io".to_string()),
+            offline_mode: std::sync::atomic::AtomicBool::new(true),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -59,6 +60,8 @@ pub fn run() {
             commands::ingest::delete_threat_feed_cmd,
             commands::ingest::recheck_case_blacklist_cmd,
             commands::ingest::classify_case_cmd,
+            commands::ingest::get_network_mode,
+            commands::ingest::set_network_mode,
             commands::list_cases::list_cases,
             commands::get_case::get_case_detail,
             commands::get_case::get_capture_screenshot,

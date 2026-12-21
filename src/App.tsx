@@ -1,3 +1,4 @@
+import { captureLabel, hasCapture } from "./services/evidence";
 import { useEffect, useMemo, useState } from "react";
 import { Download, X } from "lucide-react";
 import type {
@@ -19,8 +20,10 @@ import {
   exportMonitoringReport,
   generateNotice,
   getActiveOfficer,
+  getNetworkMode,
   getPendingBatchUrls,
   getScoringWeights,
+  setNetworkMode,
   ingestNcrpFile,
   ingestNcrpUpload,
   isUsingMockBackend,
@@ -66,7 +69,16 @@ import {
 } from "./components/TableEdgeControls";
 import { BoardPinboard } from "./components/BoardPinboard";
 import { CorrelationGraph } from "./components/CorrelationGraph";
-import { NotepadHud } from "./components/NotepadHud";
+import {
+  NotepadHud,
+  type InternetPermissionDecision,
+} from "./components/NotepadHud";
+
+interface PendingInternetPermission {
+  title: string;
+  detail: string;
+  resolve: (decision: InternetPermissionDecision) => void;
+}
 import "./App.css";
 
 export function App() {
@@ -77,6 +89,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<HudPanelTab>("table");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [mockMode, setMockMode] = useState<boolean>(isUsingMockBackend());
+  const [offlineMode, setOfflineMode] = useState<boolean>(true);
+  const [pendingPermission, setPendingPermission] =
+    useState<PendingInternetPermission | null>(null);
   const [ollamaStatus, setOllamaStatus] = useState<OllamaModelsStatus | null>(null);
   const [ollamaChecking, setOllamaChecking] = useState<boolean>(true);
   const [modelsOpen, setModelsOpen] = useState<boolean>(false);
@@ -143,6 +158,9 @@ export function App() {
       }
       setMockMode(isUsingMockBackend());
     });
+    void getNetworkMode()
+      .then((mode) => setOfflineMode(mode))
+      .catch(() => {});
     void refreshOllama();
     void listHistoricalSources()
       .then((sources) => setHistoricalSources(sources))
@@ -182,7 +200,7 @@ export function App() {
 
   const filteredCases = useMemo(() => {
     if (riskFilter === "All") return cases;
-    return cases.filter((c) => c.website_risk.risk_level === riskFilter);
+    return cases.filter((c) => c.website_risk.risk_level === riskFilter && (riskFilter !== "Low" || hasCapture(c)));
   }, [cases, riskFilter]);
 
   const activeCase = useMemo(
@@ -218,11 +236,67 @@ export function App() {
     }
   };
 
+  const requestInternetPermission = (
+    title: string,
+    detail: string
+  ): Promise<InternetPermissionDecision> =>
+    new Promise((resolve) => {
+      setPendingPermission({ title, detail, resolve });
+    });
+
+  const handleToggleOfflineMode = async () => {
+    const next = !offlineMode;
+    setOfflineMode(next);
+    try {
+      const confirmed = await setNetworkMode(next);
+      setOfflineMode(confirmed);
+    } catch {
+      // Keep optimistic toggle if backend rejects
+    }
+  };
+
+  const handlePermissionChoice = async (decision: InternetPermissionDecision) => {
+    const current = pendingPermission;
+    setPendingPermission(null);
+    if (!current) return;
+    if (decision === "online") {
+      setOfflineMode(false);
+      try {
+        const confirmed = await setNetworkMode(false);
+        setOfflineMode(confirmed);
+      } catch {
+        // Keep UI choice if backend rejects
+      }
+    }
+    current.resolve(decision);
+  };
+  void handlePermissionChoice;
+
+  const runAnalyzeUrl = async (url: string, allowOnlineOnce: boolean): Promise<CaseRecord> => {
+    const created = await analyzeSingleUrl(url, undefined, allowOnlineOnce);
+    const refreshed = await listCases();
+    setCases(refreshed.length > 0 ? refreshed : [created, ...cases]);
+    setActiveCaseId(created.id);
+    setViewpoint("board");
+    setActiveTab("board");
+    setMockMode(isUsingMockBackend());
+    return created;
+  };
+
   const handleIngest = async (filePathOrName: string, fileBytes?: number[]) => {
+    let allowOnlineOnce = false;
+    if (offlineMode) {
+      const decision = await requestInternetPermission(
+        "Internet Access Requested — NCRP File Ingest",
+        `Kavalan is in Offline (Air-Gapped) Mode. Ingesting "${filePathOrName}" can run purely offline (local ML + local blacklist) or use the internet for passive DNS/WHOIS/TLS/browser capture.`
+      );
+      if (decision === "cancel") return;
+      allowOnlineOnce = decision === "allow_once" || decision === "online";
+    }
     const updated = fileBytes
-      ? await ingestNcrpUpload(filePathOrName, fileBytes)
-      : await ingestNcrpFile(filePathOrName);
-    setCases(updated);
+      ? await ingestNcrpUpload(filePathOrName, fileBytes, allowOnlineOnce)
+      : await ingestNcrpFile(filePathOrName, allowOnlineOnce);
+    setCases(await listCases());
     if (updated.length > 0) {
       setActiveCaseId(updated[0].id);
     }
@@ -232,13 +306,16 @@ export function App() {
   };
 
   const handleAnalyzeUrl = async (url: string) => {
-    const created = await analyzeSingleUrl(url);
-    const refreshed = await listCases();
-    setCases(refreshed.length > 0 ? refreshed : [created, ...cases]);
-    setActiveCaseId(created.id);
-    setViewpoint("board");
-    setActiveTab("board");
-    setMockMode(isUsingMockBackend());
+    let allowOnlineOnce = false;
+    if (offlineMode) {
+      const decision = await requestInternetPermission(
+        "Internet Access Requested — URL Scan",
+        `Kavalan is in Offline (Air-Gapped) Mode. Allow passive internet access to capture screenshot, DNS, WHOIS, TLS, and payment intel for "${url}"?`
+      );
+      if (decision === "cancel") return;
+      allowOnlineOnce = decision === "allow_once" || decision === "online";
+    }
+    await runAnalyzeUrl(url, allowOnlineOnce);
   };
 
   const handleResolveBatch = async (allow: boolean) => {
@@ -470,6 +547,7 @@ export function App() {
           viewMode={viewpoint}
           onChangeViewpoint={handleChangeViewpoint}
           onSelectCase={handleSelectCase}
+          onScanUrl={(url) => void handleAnalyzeUrl(url)}
         />
       </div>
 
@@ -478,6 +556,8 @@ export function App() {
         activeCase={activeCase}
         activeTab={activeTab}
         isMockBackend={mockMode}
+        offlineMode={offlineMode}
+        onToggleOfflineMode={handleToggleOfflineMode}
         ollamaStatus={ollamaStatus}
         ollamaChecking={ollamaChecking}
         onOpenModels={() => setModelsOpen(true)}
@@ -509,6 +589,7 @@ export function App() {
       {/* Right Dock: Evidence Gallery, Correlation Graph & Legal Action */}
       {activeCase && (
         <BoardPinboard
+          key={activeCase.id + (activeCase.capture.screenshot_sha256 ?? "")}
           caseItem={activeCase}
           activeOfficer={activeOfficer}
           weightsConfig={weightsConfig}
@@ -858,7 +939,7 @@ export function App() {
                       {activeCase.capture.captured_at}
                     </span>
                     <div>
-                      <strong>Passive Capture ({activeCase.capture.status})</strong>
+                      <strong>Passive Capture ({captureLabel(activeCase)})</strong>
                       <p className="mono">
                         SHA-256: {activeCase.capture.screenshot_sha256 ?? "N/A"}
                       </p>
@@ -1089,7 +1170,10 @@ export function App() {
         )}
 
       {/* Bottom-Right White Spiral-Bound Investigator Notepad HUD */}
-      <NotepadHud activeCase={activeCase} />
+      <NotepadHud
+        activeCase={activeCase}
+        offlineMode={offlineMode}
+      />
 
       {/* Batch Internet Permission Gate Modal */}
       {pendingBatch && (

@@ -10,7 +10,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub const MAX_INGEST_BYTES: u64 = 10 * 1024 * 1024; // 10 MB cap against ZIP/CSV bombs
-pub const MAX_INGEST_ROWS: usize = 100;
+pub const MAX_INGEST_ROWS: usize = 10_000;
 
 const VICTIM_PII_HEADER_TOKENS: &[&str] = &[
     "victim",
@@ -31,6 +31,7 @@ const VICTIM_PII_HEADER_TOKENS: &[&str] = &[
 const SUSPECT_CONTENT_HEADERS: &[&str] = &[
     "narration",
     "crime_additional_info",
+    "crime_additional_information",
     "additional_info",
     "url",
     "suspect_url",
@@ -44,24 +45,46 @@ const SUSPECT_CONTENT_HEADERS: &[&str] = &[
 
 fn is_victim_pii_header(header: &str) -> bool {
     let lower = header.trim().to_ascii_lowercase();
-    VICTIM_PII_HEADER_TOKENS.iter().any(|tok| lower.contains(tok))
+    VICTIM_PII_HEADER_TOKENS
+        .iter()
+        .any(|tok| lower.contains(tok))
+}
+
+fn normalize_header(header: &str) -> String {
+    header
+        .trim_start_matches('\u{feff}')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_lowercase()
 }
 
 fn looks_like_header_row(cells: &[String]) -> bool {
     cells.iter().any(|c| {
-        let lower = c.trim().to_ascii_lowercase();
-        matches!(
-            lower.as_str(),
-            "complaint_id"
-                | "complaint id"
-                | "fir_no"
-                | "narration"
-                | "suspect_url"
-                | "url"
-                | "website"
-                | "crime_additional_info"
-        )
+        let name = normalize_header(c);
+        matches!(name.as_str(), "complaint_id" | "fir_no")
+            || SUSPECT_CONTENT_HEADERS.contains(&name.as_str())
     })
+}
+
+// Bound the expanded output too. Never return a silently truncated report.
+fn append_sites(records: &mut Vec<CaseRecord>, mut case: CaseRecord, limit: usize) -> Result<()> {
+    let urls = std::mem::take(&mut case.indicators.urls);
+    if urls.len().max(1) > limit.saturating_sub(records.len()) {
+        return Err(KavalanError::InvalidInput(format!(
+            "More than {MAX_INGEST_ROWS} records. Split the file before import."
+        )));
+    }
+    if urls.is_empty() {
+        records.push(case);
+    } else {
+        for url in urls {
+            let mut indicators = case.indicators.clone();
+            indicators.urls.push(url);
+            records.push(case_from_indicators(indicators, &case.complaint_id));
+        }
+    }
+    Ok(())
 }
 
 pub fn parse_ncrp_file(file_path: &str) -> Result<Vec<CaseRecord>> {
@@ -109,9 +132,6 @@ fn parse_xlsx_bytes(bytes: &[u8]) -> Result<Vec<CaseRecord>> {
     let mut all_records = Vec::new();
 
     for sheet_name in workbook.sheet_names() {
-        if all_records.len() >= MAX_INGEST_ROWS {
-            break;
-        }
         if let Ok(range) = workbook.worksheet_range(&sheet_name) {
             let remaining = MAX_INGEST_ROWS - all_records.len();
             let records = parse_sheet_range(&range, remaining)?;
@@ -131,16 +151,13 @@ fn parse_csv_bytes(bytes: &[u8]) -> Result<Vec<CaseRecord>> {
     let mut headers: Option<Vec<String>> = None;
 
     for result in rdr.records() {
-        if all_records.len() >= MAX_INGEST_ROWS {
-            break;
-        }
         let record = result?;
         let row: Vec<String> = record.iter().map(|s| s.trim().to_string()).collect();
         if row.is_empty() || row.iter().all(|s| s.is_empty()) {
             continue;
         }
         if headers.is_none() && looks_like_header_row(&row) {
-            headers = Some(row);
+            headers = Some(row.iter().map(|h| normalize_header(h)).collect());
             continue;
         }
         let maybe_case = match &headers {
@@ -148,7 +165,7 @@ fn parse_csv_bytes(bytes: &[u8]) -> Result<Vec<CaseRecord>> {
             None => row_to_case_headerless(&row),
         };
         if let Some(case_rec) = maybe_case {
-            all_records.push(case_rec);
+            append_sites(&mut all_records, case_rec, MAX_INGEST_ROWS)?;
         }
     }
 
@@ -164,22 +181,19 @@ pub fn parse_sheet_range(
     let mut header_map: Option<Vec<String>> = None;
 
     for row in range.rows() {
-        if records.len() >= max_rows {
-            break;
-        }
         let cells: Vec<String> = row.iter().map(data_type_to_string).collect();
         if cells.iter().all(|s| s.trim().is_empty()) {
             continue;
         }
 
         if header_map.is_none() {
-            header_map = Some(cells);
+            header_map = Some(cells.iter().map(|h| normalize_header(h)).collect());
             continue;
         }
 
         let headers = header_map.as_ref().unwrap();
         if let Some(case_rec) = row_to_case_with_headers(headers, &cells) {
-            records.push(case_rec);
+            append_sites(&mut records, case_rec, max_rows)?;
         }
     }
 
@@ -253,19 +267,6 @@ fn row_to_case_with_headers(headers: &[String], cells: &[String]) -> Option<Case
         }
     }
 
-    if safe_parts.is_empty() {
-        for (idx, h) in headers.iter().enumerate() {
-            if is_victim_pii_header(h) {
-                continue;
-            }
-            if let Some(val) = cells.get(idx) {
-                if !val.trim().is_empty() {
-                    safe_parts.push(val.trim().to_string());
-                }
-            }
-        }
-    }
-
     let text = safe_parts.join(" ");
     if text.trim().is_empty() {
         return None;
@@ -310,6 +311,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extracts_each_site_and_excludes_unrecognized_columns() {
+        let csv = "Complaint ID,Crime Additional Information,Suspect Email,Notes\nQA,https://one.test/ https://two.test/ https://one.test/,qa@upi.invalid,https://ignored.test/\nQB,,qa@demo.test,https://ignored.test/";
+        let rows = parse_ncrp_bytes("qa.csv", csv.as_bytes()).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].domain, "one.test");
+        assert_eq!(rows[1].domain, "two.test");
+        assert_eq!(rows[1].indicators.emails, ["qa@upi.invalid"]);
+        assert!(rows[2].raw_url.is_empty());
+    }
+
+    #[test]
+    fn imports_more_than_one_hundred_rows() {
+        let mut csv = String::from("Complaint ID,Crime Additional Information\n");
+        for i in 0..120 {
+            csv.push_str(&format!("C{i},https://example.test/{i}\n"));
+        }
+        assert_eq!(
+            parse_ncrp_bytes("qa.csv", csv.as_bytes()).unwrap().len(),
+            120
+        );
+    }
+
+    #[test]
     fn ncrp_csv_drops_victim_pii_and_parses_headers() {
         let csv_data = concat!(
             "complaint_id,victim_name,victim_phone,victim_email,victim_aadhaar,narration,suspect_url,suspect_upi_id\n",
@@ -325,6 +349,11 @@ mod tests {
         assert!(c.indicators.upi_ids.iter().any(|u| u == "scammer@ybl"));
         // Victim PII must NOT be scraped into indicators
         assert!(!c.indicators.phones.iter().any(|p| p.contains("9876543210")));
-        assert!(!c.indicators.emails.iter().any(|e| e.contains("victim@gmail.com")));
+        assert!(
+            !c.indicators
+                .emails
+                .iter()
+                .any(|e| e.contains("victim@gmail.com"))
+        );
     }
 }

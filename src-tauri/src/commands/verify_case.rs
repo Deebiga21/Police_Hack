@@ -114,6 +114,14 @@ pub fn verify_case_with_conn(
             ));
         }
 
+        if capture_id.as_deref() != Some(case_id)
+            || existing.capture.status != crate::contracts::case_record::CaptureStatus::Success {
+            return Err(KavalanError::VerificationRequired("H2: review this case’s successful capture".into()));
+        }
+        if trimmed_category.to_ascii_lowercase().starts_with("benign")
+            || trimmed_category.to_ascii_lowercase().starts_with("undetermined") {
+            return Err(KavalanError::InvalidInput("Choose a fraud category for confirmation or record a non-fraud decision".into()));
+        }
         let path = Path::new(path_str);
         if !path.is_file() {
             return Err(KavalanError::EvidenceTampered(format!(

@@ -137,9 +137,15 @@ pub struct AnalyzeDnsDto {
     #[serde(default)]
     pub a: Vec<String>,
     #[serde(default)]
+    pub aaaa: Vec<String>,
+    #[serde(default)]
     pub ns: Vec<String>,
     #[serde(default)]
     pub mx: Vec<String>,
+    #[serde(default)]
+    pub asn: Option<String>,
+    #[serde(default)]
+    pub hosting_org: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -171,11 +177,24 @@ pub struct AnalyzeContactsDto {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeCapturePaymentDto {
+    #[serde(default)]
+    pub candidate_payment_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AnalyzeCaptureMetaDto {
+    pub final_url: Option<String>,
+    pub payment: Option<AnalyzeCapturePaymentDto>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct AnalyzeDetailDto {
     pub dns: Option<AnalyzeDnsDto>,
     pub whois: Option<AnalyzeWhoisDto>,
     pub tls: Option<AnalyzeTlsDto>,
     pub contacts: Option<AnalyzeContactsDto>,
+    pub capture: Option<AnalyzeCaptureMetaDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -403,7 +422,7 @@ impl SidecarClient {
             .ok()
             .filter(|s| !s.trim().is_empty());
         let http = Client::builder()
-            .timeout(Duration::from_secs(45))
+            .timeout(Duration::from_secs(90))
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
@@ -632,6 +651,28 @@ impl SidecarClient {
         }
         resp.json()
             .map_err(|e| KavalanError::Sidecar(format!("sidecar /analyze-url parse error: {e}")))
+    }
+
+    pub fn score_url_offline(&self, url: &str) -> Result<AnalyzeUrlResponse> {
+        self.verify_handshake()?;
+        let req = serde_json::json!({ "url": url });
+        let resp = self
+            .with_token(self.http.post(format!("{SIDECAR_URL}/score-url")))
+            .json(&req)
+            .send()
+            .map_err(|e| {
+                KavalanError::Sidecar(format!("sidecar unreachable for /score-url: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(KavalanError::Sidecar(format!(
+                "sidecar /score-url failed ({status}): {body}"
+            )));
+        }
+        resp.json()
+            .map_err(|e| KavalanError::Sidecar(format!("sidecar /score-url parse error: {e}")))
     }
 }
 

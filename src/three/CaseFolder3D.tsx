@@ -1,3 +1,4 @@
+import { categoryLabel, riskLabel } from "../services/evidence";
 import { useRef, useState } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
@@ -66,7 +67,9 @@ export function CaseFolder3D({
   }>({ active: false, moved: false, startX: 0, startY: 0 });
 
   const hasMonitorAlert = caseItem.intel_status === "Under Monitoring";
-  const riskStyle = RISK_STYLES[caseItem.website_risk.risk_level];
+  const riskStyle = riskLabel(caseItem) === "Partial"
+    ? { bg: "#fff2d5", text: "#734609", border: "#c7954d", tab: "#c7954d" }
+    : RISK_STYLES[caseItem.website_risk.risk_level];
   const highlighted = isSelected || (hovered && isInteractive);
 
   useFrame((_, delta) => {
@@ -270,13 +273,13 @@ export function CaseFolder3D({
                     borderColor: riskStyle.border,
                   }}
                 >
-                  {caseItem.website_risk.risk_level} •{" "}
+                  {riskLabel(caseItem)} •{" "}
                   {caseItem.website_risk.red_flag_percentage}%
                 </span>
               </div>
               <div className="folder-3d-domain">{caseItem.domain}</div>
               <div className="folder-3d-fraud">
-                {caseItem.website_risk.fraud_type}
+                {categoryLabel(caseItem)}
               </div>
               <div className="folder-3d-bottom">
                 <span>{caseItem.verification.status}</span>

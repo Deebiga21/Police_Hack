@@ -121,7 +121,10 @@ pub fn classify_fraud(
         confidence += 30.0;
     }
 
-    if domain_lower.contains("upi") || domain_lower.contains("pay") || domain_lower.contains("wallet") {
+    if domain_lower.contains("upi")
+        || domain_lower.contains("pay")
+        || domain_lower.contains("wallet")
+    {
         all_flags.push(WebsiteRedFlag {
             category: RedFlagCategory::Payment,
             label: "Payment-themed domain".to_string(),
@@ -136,7 +139,10 @@ pub fn classify_fraud(
 
     if let Some(text) = text_excerpt {
         let text_lower = text.to_lowercase();
-        if text_lower.contains("otp") || text_lower.contains("password") || text_lower.contains("login") {
+        if text_lower.contains("otp")
+            || text_lower.contains("password")
+            || text_lower.contains("login")
+        {
             all_flags.push(WebsiteRedFlag {
                 category: RedFlagCategory::Content,
                 label: "Credential harvesting indicators".to_string(),

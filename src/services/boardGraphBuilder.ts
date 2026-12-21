@@ -5,17 +5,30 @@ import type {
   EvidenceEdge,
   EvidenceNode,
 } from "../types/investigationRoom";
-import { getGradCamPreviewUrl } from "../mocks/mockCases";
+import { captureLabel, riskLabel, categoryLabel, hasCapture } from "./evidence";
 
 /**
  * Deterministically builds a case-specific evidence board graph from real
  * CaseRecord fields. Only creates cards for evidence that actually exists
  * on the selected case — never fabricates missing evidence.
  */
-export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
+export function buildCaseBoardGraph(
+  caseItem: CaseRecord,
+  resolvedScreenshotUrl?: string | null
+): CaseBoardGraph {
   const isConfirmed = caseItem.verification.status === "Confirmed";
-  const gradCamUrl = getGradCamPreviewUrl(caseItem);
-  const captureUrl = caseItem.capture.screenshot_path ?? gradCamUrl;
+  const captureUrl = resolvedScreenshotUrl ?? undefined;
+
+  const confPct = Math.round(
+    caseItem.website_risk.ai_confidence <= 1
+      ? caseItem.website_risk.ai_confidence * 100
+      : caseItem.website_risk.ai_confidence
+  );
+  const evParts: string[] = [];
+  if (caseItem.capture.screenshot_path) evParts.push("Screenshot");
+  if (caseItem.capture.screenshot_sha256) evParts.push("SHA-256");
+  if (caseItem.payment_intel.qr_image_path) evParts.push("QR");
+  const evidenceAvailable = evParts.length > 0 ? evParts.join(", ") : "None";
 
   const nodes: EvidenceNode[] = [];
   const edges: EvidenceEdge[] = [];
@@ -38,12 +51,17 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     fields: [
       { label: "Complaint ID", value: caseItem.complaint_id, mono: true },
       { label: "Raw URL", value: caseItem.raw_url, mono: true },
-      { label: "Final URL", value: caseItem.final_url, mono: true },
+      { label: "Final URL", value: caseItem.capture.http_status ? caseItem.final_url : "Not observed", mono: true },
       { label: "Intel Status", value: caseItem.intel_status },
       { label: "Blacklist", value: caseItem.blacklist_status },
       {
         label: "Blacklist Source",
         value: caseItem.blacklist_source ?? "None",
+      },
+      {
+        label: "Extracted URLs",
+        value: caseItem.indicators.urls.join(", ") || "None",
+        mono: true,
       },
       {
         label: "Phones",
@@ -70,14 +88,14 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     widthPx: 224,
     rotationDeg: 1.0,
     pinColor: "red",
-    badgeText: caseItem.capture.status,
+    badgeText: captureLabel(caseItem),
     imageUrl: captureUrl,
     summary:
       caseItem.capture.visible_text_excerpt ??
       `HTTP ${caseItem.capture.http_status ?? "N/A"} passive capture`,
     sourceRef: `Sidecar capture (${caseItem.capture.captured_at})`,
     fields: [
-      { label: "Capture Status", value: caseItem.capture.status },
+      { label: "Capture Status", value: captureLabel(caseItem) },
       {
         label: "HTTP Status",
         value: caseItem.capture.http_status?.toString() ?? "N/A",
@@ -88,13 +106,17 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
         value: caseItem.capture.page_title ?? "Unavailable",
       },
       {
+        label: "Evidence Available",
+        value: evidenceAvailable,
+      },
+      {
         label: "SHA-256",
         value: caseItem.capture.screenshot_sha256 ?? "Not captured",
         mono: true,
       },
       {
-        label: "Captured At",
-        value: caseItem.capture.captured_at,
+        label: "Capture Timestamp",
+        value: caseItem.capture.captured_at || "Not captured",
         mono: true,
       },
       {
@@ -108,10 +130,10 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     id: `${caseItem.id}-e-complaint-screenshot`,
     from: `${caseItem.id}-complaint`,
     to: `${caseItem.id}-screenshot`,
-    label: "Captured URL",
-    explanation: `Passive capture executed for ${caseItem.final_url} (${caseItem.capture.status}).`,
+    label: captureUrl ? "Captured URL" : "Capture status",
+    explanation: `Capture status for ${caseItem.final_url} (${captureLabel(caseItem)}).`,
     source: "Sidecar Passive Capture",
-    status: caseItem.capture.screenshot_sha256 ? "verified" : "unverified",
+    status: isConfirmed && captureUrl ? "verified" : "unverified",
   });
 
   // 3. Risk Assessment (always present)
@@ -120,29 +142,29 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     caseId: caseItem.id,
     kind: "risk",
     title: "Risk Assessment",
-    subtitle: `${caseItem.website_risk.risk_level} (${caseItem.website_risk.red_flag_percentage}%)`,
+    subtitle: `${riskLabel(caseItem)} (${caseItem.website_risk.red_flag_percentage}%)`,
     xPct: 80,
     yPct: 22,
     widthPx: 176,
     rotationDeg: 2.3,
     pinColor: "amber",
     badgeText: "System — Not Verified",
-    summary: caseItem.website_risk.fraud_type,
-    sourceRef: `Deterministic Risk Engine (AI conf ${Math.round(caseItem.website_risk.ai_confidence * 100)}%)`,
+    summary: categoryLabel(caseItem),
+    sourceRef: `Deterministic Risk Engine (AI conf ${confPct}%)`,
     fields: [
       {
         label: "Notice",
         value: "System assessment — not verified by officer",
       },
       { label: "Website Type", value: caseItem.website_risk.website_type },
-      { label: "Fraud Type", value: caseItem.website_risk.fraud_type },
+      { label: "Fraud Type", value: categoryLabel(caseItem) },
       {
-        label: "Risk Score",
-        value: `${caseItem.website_risk.red_flag_percentage}% (${caseItem.website_risk.risk_level})`,
+        label: "Red-Flag % / Risk",
+        value: `${caseItem.website_risk.red_flag_percentage}% (${riskLabel(caseItem)})`,
       },
       {
         label: "AI Confidence",
-        value: `${Math.round(caseItem.website_risk.ai_confidence * 100)}%`,
+        value: `${confPct}%`,
       },
       ...caseItem.website_risk.website_red_flags.map((flag) => ({
         label: `${flag.category} Flag (+${flag.weight})`,
@@ -182,6 +204,14 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     fields: [
       { label: "Domain", value: caseItem.domain, mono: true },
       {
+        label: "Domain Age (days)",
+        value:
+          caseItem.domain_intel.domain_age_days !== null
+            ? `${caseItem.domain_intel.domain_age_days}`
+            : "Not available",
+        mono: true,
+      },
+      {
         label: "Registrar",
         value: caseItem.domain_intel.registrar ?? "Unknown",
       },
@@ -218,13 +248,9 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     status: "verified",
   });
 
-  // 5. IP & Hosting (only if IP/ASN/Hosting data exists)
-  const hasIpIntel =
-    caseItem.domain_intel.resolved_ips.length > 0 ||
-    caseItem.domain_intel.hosting_org !== null ||
-    caseItem.domain_intel.asn !== null;
-
-  if (hasIpIntel) {
+  // 5. IP & Hosting (always rendered so all 24 Excel columns are visible on the board)
+  const hasIpIntel = true;
+  {
     nodes.push({
       id: `${caseItem.id}-ip`,
       caseId: caseItem.id,
@@ -237,21 +263,26 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
       rotationDeg: -1.4,
       pinColor: "blue",
       badgeText: caseItem.domain_intel.asn ?? undefined,
-      summary: caseItem.domain_intel.hosting_org ?? "Unknown Hosting",
+      summary: caseItem.domain_intel.hosting_org ?? "Not available",
       sourceRef: "DNS A/AAAA & ASN Lookup",
       fields: [
         {
+          label: "Hosting / IP",
+          value: `${caseItem.domain_intel.hosting_org ?? "Not available"} (${caseItem.domain_intel.resolved_ips.join(", ") || "Not available"})`,
+          mono: true,
+        },
+        {
           label: "Resolved IPs",
-          value: caseItem.domain_intel.resolved_ips.join(", ") || "None",
+          value: caseItem.domain_intel.resolved_ips.join(", ") || "Not available",
           mono: true,
         },
         {
           label: "Hosting Org",
-          value: caseItem.domain_intel.hosting_org ?? "Unknown",
+          value: caseItem.domain_intel.hosting_org ?? "Not available",
         },
         {
           label: "ASN",
-          value: caseItem.domain_intel.asn ?? "Unknown",
+          value: caseItem.domain_intel.asn ?? "Not available",
           mono: true,
         },
       ],
@@ -333,7 +364,7 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
       sourceRef: "Sidecar Navigation Trace",
       fields: [
         { label: "Initial URL", value: caseItem.raw_url, mono: true },
-        { label: "Final URL", value: caseItem.final_url, mono: true },
+        { label: "Final URL", value: caseItem.capture.http_status ? caseItem.final_url : "Not observed", mono: true },
       ],
     };
     nodes.push(redirectNode);
@@ -413,14 +444,20 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
     });
   }
 
-  // 9. Payment & UPI (only when payment modes, UPIs, gateway, or payment flags exist)
-  const hasPayment =
-    caseItem.payment_intel.upi_ids.length > 0 ||
-    caseItem.payment_intel.modes.length > 0 ||
-    caseItem.payment_intel.gateway !== null ||
-    caseItem.payment_intel.payment_red_flags.length > 0;
-
-  if (hasPayment) {
+  // 9. Payment & UPI (always rendered so all 24 Excel columns are visible on the board)
+  {
+    const unavailable = !hasCapture(caseItem) && !caseItem.payment_intel.modes.length && !caseItem.payment_intel.payment_red_flags.length;
+    const payModes =
+      caseItem.payment_intel.modes.length > 0
+        ? caseItem.payment_intel.modes.join(", ")
+        : unavailable ? "Unavailable" : "None detected";
+    const payFlagsText =
+      caseItem.payment_intel.payment_red_flags.length > 0
+        ? caseItem.payment_intel.payment_red_flags.map((pf) => pf.label).join("; ")
+        : "None";
+    const candidatePaymentLinks = caseItem.indicators.urls.filter(
+      (u) => u && u !== caseItem.raw_url && u !== caseItem.final_url
+    );
     const upiNode: EvidenceNode = {
       id: `${caseItem.id}-upi`,
       caseId: caseItem.id,
@@ -429,30 +466,39 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
       subtitle:
         caseItem.payment_intel.upi_ids[0] ??
         caseItem.payment_intel.gateway ??
-        caseItem.payment_intel.modes[0] ??
-        "Payment",
+        payModes,
       xPct: 50,
       yPct: 82,
       widthPx: 184,
       rotationDeg: -1.6,
       pinColor: "amber",
-      badgeText: `Pay Risk ${caseItem.payment_intel.payment_risk_score}%`,
-      summary:
-        caseItem.payment_intel.modes.join(", ") || "Payment trace detected",
+      badgeText: unavailable ? "Unknown" : `Pay Risk ${caseItem.payment_intel.payment_risk_score}%`,
+      summary: payModes,
       sourceRef: "Payment & UPI Extractor",
       fields: [
+        { label: "Payment Mode", value: payModes },
+        { label: "Gateway", value: caseItem.payment_intel.gateway ?? "None" },
+        {
+          label: "Discovered Links (Not Clicked)",
+          value:
+            candidatePaymentLinks.length > 0
+              ? candidatePaymentLinks.join("\n")
+              : "None",
+          mono: true,
+        },
+        {
+          label: "Anonymous Transfer",
+          value: caseItem.payment_intel.anonymous_indicator ? "Yes" : unavailable ? "Unknown" : "No",
+        },
+        {
+          label: "Suspicious Payment",
+          value: caseItem.payment_intel.suspicious_indicator ? "Yes" : unavailable ? "Unknown" : "No",
+        },
+        { label: "Payment Red Flags", value: payFlagsText },
         {
           label: "UPI IDs",
           value: caseItem.payment_intel.upi_ids.join(", ") || "None",
           mono: true,
-        },
-        {
-          label: "Modes",
-          value: caseItem.payment_intel.modes.join(", ") || "None",
-        },
-        {
-          label: "Gateway",
-          value: caseItem.payment_intel.gateway ?? "None",
         },
         {
           label: "Gateway Domain",
@@ -461,7 +507,7 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
         },
         {
           label: "Illegal Gateway",
-          value: caseItem.payment_intel.illegal_gateway_indicator,
+          value: unavailable ? "Unknown" : caseItem.payment_intel.illegal_gateway_indicator,
         },
         ...caseItem.payment_intel.payment_red_flags.map((pf) => ({
           label: `${pf.code} (+${pf.weight})`,
@@ -505,7 +551,7 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
       "Pending officer review & remarks.",
     sourceRef: "HITL Verification Record",
     fields: [
-      { label: "Status", value: caseItem.verification.status },
+      { label: "Human Verification", value: caseItem.verification.status },
       {
         label: "Verified Category",
         value: caseItem.verification.verified_category ?? "Not verified yet",
@@ -517,6 +563,12 @@ export function buildCaseBoardGraph(caseItem: CaseRecord): CaseBoardGraph {
       {
         label: "Remarks",
         value: caseItem.verification.reviewer_remarks || "None",
+      },
+      { label: "Evidence Available", value: evidenceAvailable },
+      {
+        label: "Capture Timestamp",
+        value: caseItem.capture.captured_at || "Not captured",
+        mono: true,
       },
     ],
   };

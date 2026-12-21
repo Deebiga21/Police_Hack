@@ -151,7 +151,19 @@ pub async fn create_kavalan_qwen_alias() -> Result<String> {
 }
 
 #[tauri::command]
-pub async fn pull_ollama_model(model: String, window: tauri::Window) -> Result<()> {
+pub async fn pull_ollama_model(
+    model: String,
+    window: tauri::Window,
+    state: tauri::State<'_, crate::commands::ingest::AppState>,
+) -> Result<()> {
+    if state
+        .offline_mode
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return Err(KavalanError::InvalidInput(
+            "Offline Air-Gapped Mode is enabled — switch to Online mode to download models.".into(),
+        ));
+    }
     let model_name = validate_allowed_model(&model)?;
 
     tokio::task::spawn_blocking(move || -> Result<()> {

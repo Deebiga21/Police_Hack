@@ -48,9 +48,10 @@ pub fn check_issuing_authority(
              FROM officers
              WHERE is_issuing_authority = 1
                AND active = 1
+               AND (id != 'off-dig-ccw' OR ?1)
                AND UPPER(rank_code) IN ('DIG', 'IG', 'ADGP', 'DGP')
              LIMIT 1",
-            [],
+            [crate::db::connection::demo_mode()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
