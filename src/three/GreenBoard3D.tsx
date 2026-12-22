@@ -446,13 +446,45 @@ export function GreenBoard3D({
 
   const connectedNodeIds = useMemo(() => {
     const set = new Set<string>();
-    if (!selectedNodeId) return set;
-    for (const edge of graph.edges) {
-      if (edge.from === selectedNodeId) set.add(edge.to);
-      if (edge.to === selectedNodeId) set.add(edge.from);
+    const activeId = selectedNodeId ?? hoveredId;
+    if (activeId) {
+      for (const edge of graph.edges) {
+        if (edge.from === activeId) set.add(edge.to);
+        if (edge.to === activeId) set.add(edge.from);
+      }
+    }
+    if (selectedEdgeId) {
+      const selEdge = graph.edges.find((e) => e.id === selectedEdgeId);
+      if (selEdge) {
+        set.add(selEdge.from);
+        set.add(selEdge.to);
+      }
     }
     return set;
-  }, [graph.edges, selectedNodeId]);
+  }, [graph.edges, selectedNodeId, hoveredId, selectedEdgeId]);
+
+  // Smooth dynamic warm spotlight target following hovered / selected paper
+  const hoverSpotRef = useRef<THREE.PointLight>(null);
+  const activeLightTarget = useMemo<[number, number] | null>(() => {
+    const focusId = selectedNodeId ?? hoveredId;
+    if (!focusId || showingBack) return null;
+    const node = graph.nodes.find((n) => n.id === focusId);
+    if (!node) return null;
+    return positions[node.id] ?? pctToBoardXY(node.xPct, node.yPct, boardHalfW);
+  }, [selectedNodeId, hoveredId, showingBack, graph.nodes, positions, boardHalfW]);
+
+  useFrame((_, delta) => {
+    const light = hoverSpotRef.current;
+    if (!light) return;
+    const step = Math.min(1, delta * 5.2);
+    if (activeLightTarget && isBoardActive) {
+      light.position.x += (activeLightTarget[0] - light.position.x) * step;
+      light.position.y += (activeLightTarget[1] - light.position.y) * step;
+      light.intensity += ((selectedNodeId ? 3.2 : 2.35) - light.intensity) * step;
+    } else {
+      light.intensity += (0 - light.intensity) * step;
+    }
+  });
 
   const handleBoardPointerMove = (e: ThreeEvent<PointerEvent>) => {
     const d = dragRef.current;
@@ -517,7 +549,9 @@ export function GreenBoard3D({
           <meshStandardMaterial
             map={feltMaps.map}
             normalMap={feltMaps.normalMap}
-            roughness={0.94}
+            emissive="#0d291d"
+            emissiveIntensity={0.32}
+            roughness={0.9}
             metalness={0.02}
           />
         </mesh>
@@ -623,7 +657,33 @@ export function GreenBoard3D({
               );
             })}
 
-          {/* Dynamic 3D Red / Amber / Neutral Connecting Strings */}
+      {/* Dynamic warm golden spotlight pool that follows the hovered / selected paper */}
+      <pointLight
+        ref={hoverSpotRef}
+        position={[0, 0, 0.72]}
+        color="#ffe8b0"
+        intensity={0}
+        distance={2.9}
+        decay={1.8}
+      />
+
+      {/* Even wing fill lights pinned to the board edges so left & right sides never go dark */}
+      <pointLight
+        position={[-frameHalfW * 0.78, 0.3, 1.9]}
+        color="#fff1d6"
+        intensity={4.2}
+        distance={frameHalfW * 1.9}
+        decay={1.0}
+      />
+      <pointLight
+        position={[frameHalfW * 0.78, 0.3, 1.9]}
+        color="#fff1d6"
+        intensity={4.2}
+        distance={frameHalfW * 1.9}
+        decay={1.0}
+      />
+
+      {/* Dynamic 3D Red / Amber / Neutral Connecting Strings */}
           {graph.edges.map((edge) => {
             const fromXY = positions[edge.from] ?? [0, 0];
             const toXY = positions[edge.to] ?? [0, 0];
@@ -645,12 +705,13 @@ export function GreenBoard3D({
               0.01,
             ];
 
+            const activeFocusId = selectedNodeId ?? hoveredId;
             const isRelated =
-              selectedNodeId !== null &&
-              (edge.from === selectedNodeId || edge.to === selectedNodeId);
+              activeFocusId !== null &&
+              (edge.from === activeFocusId || edge.to === activeFocusId);
             const isSelected = edge.id === selectedEdgeId;
             const isDimmed =
-              (selectedNodeId !== null && !isRelated) ||
+              (activeFocusId !== null && !isRelated) ||
               (selectedEdgeId !== null && !isSelected);
 
             return (
@@ -675,8 +736,16 @@ export function GreenBoard3D({
             const isExpanded = node.id === expandedNodeId;
             const isHovered = node.id === hoveredId;
             const isConnected = connectedNodeIds.has(node.id);
+            const activeFocusId = selectedNodeId ?? hoveredId;
             const isDimmed =
-              selectedNodeId !== null && !isSelected && !isConnected;
+              (selectedNodeId !== null && !isSelected && !isConnected) ||
+              (selectedNodeId === null &&
+                hoveredId !== null &&
+                node.id !== hoveredId &&
+                !isConnected) ||
+              (selectedEdgeId !== null && !isConnected);
+            const isDimmedForFocus =
+              isDimmed || (activeFocusId !== null && !isSelected && !isHovered && !isConnected);
 
             return (
               <ExpandableEvidencePaper
@@ -691,7 +760,7 @@ export function GreenBoard3D({
                 isExpanded={isExpanded}
                 isHovered={isHovered}
                 isConnected={isConnected}
-                isDimmed={isDimmed || showingBack}
+                isDimmed={isDimmedForFocus || showingBack}
                 expandedCenterX={expandedCenterX}
                 cardColor={getCardColor(node.kind)}
                 pinHex={getPinHex(node.pinColor)}

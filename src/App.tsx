@@ -211,6 +211,16 @@ export function App() {
     [cases, activeCaseId]
   );
 
+  const handleDeleteCase = (caseId: string) => {
+    setCases((prev) => {
+      const next = prev.filter((c) => c.id !== caseId);
+      if (activeCaseId === caseId) {
+        setActiveCaseId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
   const handleSelectCase = (
     caseItem: CaseRecord,
     nextViewpoint: RoomViewpoint = "board"
@@ -660,10 +670,16 @@ export function App() {
         <div className="fws-body fws-body-queue">
           <TableEdgeControls
             cases={filteredCases}
+            allCases={cases}
             activeCaseId={activeCase?.id ?? null}
             activeFilter={riskFilter}
             onFilterChange={setRiskFilter}
             onSelectCase={handleSelectCase}
+            onViewEvidence={(caseItem) => {
+              setActiveCaseId(caseItem.id);
+              setWorkspaceMode("evidence");
+            }}
+            onDeleteCase={handleDeleteCase}
             onIngestFile={handleIngest}
             onAnalyzeUrl={handleAnalyzeUrl}
           />

@@ -37,6 +37,10 @@ interface BoardCardFaceProps {
   node: EvidenceNode;
   widthPx: number;
   heightPx: number;
+  isHovered: boolean;
+  isConnected: boolean;
+  isDimmed: boolean;
+  onHoverChange: (nodeId: string | null) => void;
   onSelectNode: (node: EvidenceNode) => void;
 }
 
@@ -44,6 +48,10 @@ function BoardCardFace({
   node,
   widthPx,
   heightPx,
+  isHovered,
+  isConnected,
+  isDimmed,
+  onHoverChange,
   onSelectNode,
 }: BoardCardFaceProps) {
   const faceRef = useRef<HTMLDivElement>(null);
@@ -81,7 +89,15 @@ function BoardCardFace({
     return (
       <div
         ref={faceRef}
-        className={`board-3d-card kind-${node.kind}`}
+        className={[
+          "board-3d-card",
+          `kind-${node.kind}`,
+          isHovered ? "is-hovered" : "",
+          isConnected ? "is-connected" : "",
+          isDimmed ? "is-soft-dimmed" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         style={{
           width: `${widthPx}px`,
           height: `${heightPx}px`,
@@ -90,6 +106,8 @@ function BoardCardFace({
         role="button"
         tabIndex={0}
         aria-label={`Inspect ${node.title}: ${node.subtitle}`}
+        onMouseEnter={() => onHoverChange(node.id)}
+        onMouseLeave={() => onHoverChange(null)}
         onClick={(e) => {
           e.stopPropagation();
           onSelectNode(node);
@@ -128,7 +146,15 @@ function BoardCardFace({
   return (
     <div
       ref={faceRef}
-      className={`board-3d-card kind-${node.kind}`}
+      className={[
+        "board-3d-card",
+        `kind-${node.kind}`,
+        isHovered ? "is-hovered" : "",
+        isConnected ? "is-connected" : "",
+        isDimmed ? "is-soft-dimmed" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       style={{
         width: `${widthPx}px`,
         height: `${heightPx}px`,
@@ -136,6 +162,8 @@ function BoardCardFace({
       role="button"
       tabIndex={0}
       aria-label={`Inspect ${node.title}: ${node.subtitle}`}
+      onMouseEnter={() => onHoverChange(node.id)}
+      onMouseLeave={() => onHoverChange(null)}
       onClick={(e) => {
         e.stopPropagation();
         onSelectNode(node);
@@ -412,9 +440,9 @@ export function ExpandableEvidencePaper({
               ? 0.08
               : 0
           }
-          roughness={0.88}
+          roughness={0.86}
           transparent={isDimmed}
-          opacity={isDimmed ? 0.55 : 1}
+          opacity={isDimmed ? 0.8 : 1}
         />
       </mesh>
 
@@ -438,7 +466,7 @@ export function ExpandableEvidencePaper({
           style={{
             pointerEvents: isBoardActive ? "auto" : "none",
             userSelect: isExpanded ? "text" : "none",
-            opacity: isDimmed ? 0.55 : 1,
+            opacity: isDimmed ? 0.8 : 1,
           }}
         >
           {isExpanded ? (
@@ -461,6 +489,10 @@ export function ExpandableEvidencePaper({
               node={node}
               widthPx={COLLAPSED_CARD_WIDTH_PX}
               heightPx={collapsedCardHeightPx}
+              isHovered={isHovered}
+              isConnected={isConnected}
+              isDimmed={isDimmed}
+              onHoverChange={onHoverChange}
               onSelectNode={onSelectNode}
             />
           )}

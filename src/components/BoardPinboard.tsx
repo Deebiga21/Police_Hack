@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react";
 import {
+  Ban,
+  Check,
   CheckCircle2,
   Copy,
   Cpu,
   CreditCard,
+  Eye,
   FileText,
+  Flag,
   Image as ImageIcon,
-  Network,
-  PanelRightClose,
-  PanelRightOpen,
+  Link2,
   RefreshCw,
   Scale,
-  ShieldAlert,
-  Sliders,
+  Search,
+  Settings2,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import type {
   CaseRecord,
@@ -20,10 +24,9 @@ import type {
   RecommendedAction,
   VerificationStatus,
 } from "../types/kavalan";
-import { formatHitlError } from "../services/kavalanApi";
-import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import {
   approveNoticeTemplate,
+  formatHitlError,
   listAuditEntries,
   listEvidenceFiles,
   listNoticeTemplates,
@@ -42,6 +45,7 @@ import {
   type ScoringWeightsConfig,
   type VerifyCaseOptions,
 } from "../services/kavalanApi";
+import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import { CorrelationGraph } from "./CorrelationGraph";
 
 interface BoardPinboardProps {
@@ -70,12 +74,19 @@ interface BoardPinboardProps {
 const VERIFICATION_STAMPS: Array<{
   value: VerificationStatus;
   label: string;
+  Icon: typeof Check;
 }> = [
-    { value: "Confirmed", label: "Confirm" },
-    { value: "Rejected", label: "Reject" },
-    { value: "Benign", label: "Benign" },
-    { value: "Further Examination", label: "Examine" },
-  ];
+  { value: "Confirmed", label: "Confirm", Icon: Check },
+  { value: "Rejected", label: "Reject", Icon: X },
+  { value: "Benign", label: "Benign", Icon: Eye },
+  { value: "Further Examination", label: "Examine", Icon: Search },
+];
+
+function getSeverityFromWeight(weight: number): "Critical" | "High" | "Medium" {
+  if (weight >= 24) return "Critical";
+  if (weight >= 18) return "High";
+  return "Medium";
+}
 
 export function BoardPinboard({
   caseItem,
@@ -114,8 +125,8 @@ export function BoardPinboard({
   const [evidenceFiles, setEvidenceFiles] = useState<EvidenceFileRow[]>([]);
   const [integrityResult, setIntegrityResult] =
     useState<EvidenceIntegrityResult | null>(null);
-  const [previewMode, setPreviewMode] = useState<"capture" | "gradcam">(
-    caseItem.capture.screenshot_path ? "capture" : "gradcam"
+  const [evidenceTab, setEvidenceTab] = useState<"gradcam" | "capture" | "metadata">(
+    "gradcam"
   );
   const [captureDataUrl, setCaptureDataUrl] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -126,7 +137,6 @@ export function BoardPinboard({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [isOpen, setIsOpen] = useState(true);
 
   const [weights, setWeights] = useState<ScoringWeightsConfig>(weightsConfig);
   const [weightError, setWeightError] = useState<string | null>(null);
@@ -196,7 +206,7 @@ export function BoardPinboard({
     ];
     setFlagDecisions(allFlags);
     setEvidenceViewed(caseItem.verification.status === "Confirmed");
-    setPreviewMode(caseItem.capture.screenshot_path ? "capture" : "gradcam");
+    setEvidenceTab("gradcam");
     setCaptureDataUrl(null);
     setQrDataUrl(null);
     setIntegrityResult(null);
@@ -230,7 +240,7 @@ export function BoardPinboard({
       ? caseItem.capture.screenshot_path
       : null);
   const activeThumbUrl =
-    previewMode === "gradcam" ? gradCamUrl : realCaptureSrc ?? gradCamUrl;
+    evidenceTab === "gradcam" ? gradCamUrl : realCaptureSrc ?? gradCamUrl;
 
   const handleCopyHash = async () => {
     if (!caseItem.capture.screenshot_sha256) return;
@@ -353,491 +363,923 @@ export function BoardPinboard({
   };
 
   const isConfirmed = caseItem.verification.status === "Confirmed";
+  const combinedFlags = [
+    ...caseItem.payment_intel.payment_red_flags.map((pf) => ({
+      key: `pf-${pf.code}-${pf.label}`,
+      category: "Payment",
+      label: pf.label,
+      reason: pf.reason,
+      weight: pf.weight,
+      severity: getSeverityFromWeight(pf.weight),
+    })),
+    ...caseItem.website_risk.website_red_flags.map((wf) => ({
+      key: `wf-${wf.category}-${wf.label}`,
+      category: wf.category,
+      label: wf.label,
+      reason: wf.reason,
+      weight: wf.weight,
+      severity: getSeverityFromWeight(wf.weight),
+    })),
+  ];
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        className="right-dock-toggle"
-        onClick={() => setIsOpen(true)}
-        title="Open Evidence & Legal Action"
-        aria-label="Open Evidence & Legal Action"
-        aria-expanded={false}
-      >
-        <span className="left-dock-toggle-count">{caseItem.complaint_id}</span>
-        <span>Evidence & Actions</span>
-        <PanelRightOpen size={15} />
-      </button>
-    );
-  }
+  const vaultRows =
+    evidenceFiles.length > 0
+      ? evidenceFiles
+      : (caseItem.capture.file_hashes ?? []).map((f, idx) => ({
+          id: String(idx),
+          file_kind: f.file_kind,
+          file_path: f.file_path,
+          sha256: f.sha256,
+          size_bytes: f.size_bytes,
+        }));
+
+  const weightedScore =
+    caseItem.website_risk.weighted_score ??
+    caseItem.website_risk.website_red_flags.reduce((s, f) => s + f.weight, 0);
+  const maxWeight = caseItem.website_risk.max_applicable_weight ?? 100;
+  const flagCount =
+    caseItem.website_risk.flag_count ?? combinedFlags.length;
 
   return (
-    <aside className="right-glass-dock" aria-label="Evidence and Legal Action">
-      <div className="right-dock-header">
-        <div className="dock-title">
-          <Scale size={14} />
-          <span>EVIDENCE & ACTIONS</span>
-        </div>
-        <div className="dock-header-actions">
-          <span className="dock-count">{caseItem.complaint_id}</span>
-          <button
-            type="button"
-            className="dock-close-btn"
-            onClick={() => setIsOpen(false)}
-            title="Close Evidence & Legal Action"
-            aria-label="Close Evidence & Legal Action"
-            aria-expanded={true}
-          >
-            <PanelRightClose size={14} />
-          </button>
-        </div>
-      </div>
+    <div className="evws2-shell" aria-label="Evidence and Legal Actions Workspace">
+      {/* ================= ROW 1: AI CLASSIFICATION + RISK KPIs ================= */}
+      <div className="evws2-row-top">
+        <section className="evws-card evws2-card">
+          <div className="evws-card-head">
+            <div className="evws-head-title">
+              <Cpu size={16} color="#c5a059" />
+              <h4>AI Classification Recommendation</h4>
+            </div>
+            <span className="evws-pill-amber">System — Not Verified</span>
+          </div>
 
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <ImageIcon size={14} />
-          <h4>Evidence</h4>
-          <span className="advisory-tag">System assessment — not verified</span>
-        </div>
-
-        <div className="evidence-preview-wrap">
-          <img
-            src={activeThumbUrl}
-            alt={`Evidence for ${caseItem.domain}`}
-            className="evidence-thumb-main"
-            onLoad={() => setEvidenceViewed(true)}
-          />
-          <div className="thumb-strip">
+          <div className="evws-ai-body">
+            <div className="evws-ai-lines">
+              <div>
+                <strong>Type:</strong>{" "}
+                {caseItem.website_risk.website_type || "Undetermined"} /{" "}
+                {caseItem.website_risk.fraud_type || "Undetermined"}
+              </div>
+              <div>
+                <strong>Confidence:</strong>{" "}
+                {caseItem.website_risk.ai_confidence}% (Source:{" "}
+                {caseItem.website_risk.classification_source ?? "RULE"})
+              </div>
+            </div>
             <button
               type="button"
-              className={`thumb-btn ${previewMode === "gradcam" ? "active" : ""}`}
-              onClick={() => setPreviewMode("gradcam")}
+              className="evws-btn-dark"
+              onClick={() => void onClassifyCase(caseItem.id)}
             >
-              <img src={gradCamUrl} alt="Grad-CAM Saliency" />
-              <span>Grad-CAM</span>
+              <RefreshCw size={12} />
+              <span>Run AI Analysis</span>
             </button>
-            <button
-              type="button"
-              className={`thumb-btn ${previewMode === "capture" ? "active" : ""}`}
-              onClick={() => setPreviewMode("capture")}
-            >
-              <img
-                src={realCaptureSrc ?? gradCamUrl}
-                alt="Passive Capture"
-              />
-              <span>Capture</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="evidence-meta-grid">
-          <div>
-            <strong>Outcome:</strong> {caseItem.capture.status} (HTTP{" "}
-            {caseItem.capture.http_status ?? "Not available"})
-          </div>
-          <div>
-            <strong>Captured:</strong>{" "}
-            {caseItem.capture.captured_at || "Not available"}
-          </div>
-          <div>
-            <strong>Intel Source:</strong>{" "}
-            {caseItem.capture.intelligence_source ||
-              "Playwright Passive Collector"}
-          </div>
-          <div>
-            <strong>Page Title:</strong>{" "}
-            {caseItem.capture.page_title || "Not available"}
-          </div>
-          <div className="mono">
-            <strong>Redirects:</strong>{" "}
-            {caseItem.capture.redirect_chain?.length
-              ? caseItem.capture.redirect_chain.join(" → ")
-              : `${caseItem.raw_url} → ${caseItem.final_url}`}
-          </div>
-          {caseItem.capture.html_metadata && (
-            <div className="evidence-html-meta">
-              <strong>HTML Metadata:</strong>{" "}
-              {[
-                caseItem.capture.html_metadata.lang &&
-                  `lang=${caseItem.capture.html_metadata.lang}`,
-                caseItem.capture.html_metadata.generator &&
-                  `generator=${caseItem.capture.html_metadata.generator}`,
-                caseItem.capture.html_metadata.canonical_url &&
-                  `canonical=${caseItem.capture.html_metadata.canonical_url}`,
-                caseItem.capture.html_metadata.meta_description &&
-                  `desc="${caseItem.capture.html_metadata.meta_description.slice(0, 80)}"`,
-                (caseItem.capture.html_metadata.external_script_domains?.length ??
-                  0) > 0 &&
-                  `3p-scripts=${caseItem.capture.html_metadata.external_script_domains!.join(", ")}`,
-                (caseItem.capture.html_metadata.form_actions?.length ?? 0) > 0 &&
-                  `form-actions=${caseItem.capture.html_metadata.form_actions!.join(", ")}`,
-              ]
-                .filter(Boolean)
-                .join(" | ") || "Standard / none extracted"}
-            </div>
-          )}
-          {caseItem.capture.error_detail && (
-            <div className="evidence-err-note">
-              <strong>Detail:</strong> {caseItem.capture.error_detail}
-            </div>
-          )}
-          {caseItem.capture.page_signals && (
-            <div className="evidence-signals-list">
-              <span>
-                Forms:{" "}
-                {[
-                  caseItem.capture.page_signals.has_login_form && "Login",
-                  caseItem.capture.page_signals.has_registration_form &&
-                  "Registration",
-                  caseItem.capture.page_signals.has_payment_page && "Payment",
-                ]
-                  .filter(Boolean)
-                  .join(", ") || "None detected"}
-              </span>
-              {caseItem.capture.page_signals.suspicious_claims.length > 0 && (
-                <span>
-                  Claims:{" "}
-                  {caseItem.capture.page_signals.suspicious_claims.join("; ")}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        {(qrDataUrl || caseItem.capture.qr_image_sha256) && (
-          <div className="evidence-qr-box">
-            {qrDataUrl && (
-              <img
-                src={qrDataUrl}
-                alt="Extracted QR evidence"
-                className="evidence-qr-thumb"
-              />
-            )}
-            <div className="mono">
-              <strong>QR Image SHA256:</strong>{" "}
-              {caseItem.capture.qr_image_sha256 ?? "Not hashed"}
-            </div>
-          </div>
-        )}
-
-        {(evidenceFiles.length > 0 ||
-          (caseItem.capture.file_hashes?.length ?? 0) > 0) && (
-          <div className="evidence-hashes-box">
-            <strong>Hashed Evidence Vault ({evidenceFiles.length || caseItem.capture.file_hashes?.length}):</strong>
-            <ul>
-              {(evidenceFiles.length > 0
-                ? evidenceFiles
-                : (caseItem.capture.file_hashes ?? []).map((f, idx) => ({
-                    id: String(idx),
-                    file_kind: f.file_kind,
-                    file_path: f.file_path,
-                    sha256: f.sha256,
-                    size_bytes: f.size_bytes,
-                  }))
-              ).map((ef) => (
-                <li key={ef.id} className="mono">
-                  [{ef.file_kind}] {ef.sha256.slice(0, 18)}… ({ef.size_bytes}B)
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div className="hash-strip">
-          <span className="mono hash-short">
-            SHA256: {caseItem.capture.screenshot_sha256?.slice(0, 22) ?? "N/A"}...
-          </span>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            onClick={async () => {
-              try {
-                const res = await verifyEvidenceIntegrity(caseItem.id);
-                setIntegrityResult(res);
-                const rows = await listAuditEntries(caseItem.id, 15);
-                setAuditEntries(rows);
-              } catch (err) {
-                setStatusMessage(
-                  err instanceof Error ? err.message : "Hash verification failed"
-                );
-              }
-            }}
-          >
-            Verify Hashes
-          </button>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            onClick={handleCopyHash}
-          >
-            <Copy size={11} />
-            {hashCopied ? "Copied" : "Copy"}
-          </button>
-        </div>
-        {integrityResult && (
-          <div
-            className={`dock-toast ${integrityResult.all_valid ? "" : "error"}`}
-          >
-            {integrityResult.all_valid
-              ? `All ${integrityResult.checked_count} evidence file hashes verified OK.`
-              : `Integrity alert: ${integrityResult.mismatch_count} mismatch, ${integrityResult.missing_count} missing.`}
-          </div>
-        )}
-      </section>
-
-      {/* 2. Infrastructure Correlation Graph */}
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <Network size={14} />
-          <h4>Infrastructure Correlation</h4>
-          <span className="dock-mini-stat">
-            {caseItem.related_domains.length} links
-          </span>
-        </div>
-        <CorrelationGraph
-          rootDomain={caseItem.domain}
-          relatedDomains={caseItem.related_domains}
-        />
-      </section>
-
-      {/* 2b. Blacklist & Prior History Check */}
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <ShieldAlert size={14} />
-          <h4>Blacklist &amp; Prior History</h4>
-          <span className="advisory-tag">Indicator Only</span>
-        </div>
-
-        <div className="blacklist-summary-row">
-          <span>
-            Status:{" "}
-            <strong>
-              {caseItem.blacklist_intel?.status ?? caseItem.blacklist_status}
-            </strong>
-          </span>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            onClick={() => void onRecheckBlacklist(caseItem.id)}
-          >
-            <RefreshCw size={10} />
-            Recheck
-          </button>
-        </div>
-
-        <div className="blacklist-disclaimer">
-          A blacklist match is an indicator, not a verdict of fraud.
-          {caseItem.blacklist_intel?.error_detail && (
-            <span className="evidence-err-note">
-              {" "}
-              Check failed: {caseItem.blacklist_intel.error_detail}
-            </span>
-          )}
-        </div>
-
-        {caseItem.blacklist_intel?.matches.length ? (
-          <ul className="blacklist-hits-list">
-            {caseItem.blacklist_intel.matches.map((hit, idx) => (
-              <li key={`${hit.indicator}-${idx}`}>
-                <strong>{hit.source}</strong> ({hit.source_reliability}) —{" "}
-                {hit.category}: {hit.reason} [{hit.matched_at}]
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="blacklist-empty">
-            Source: {caseItem.blacklist_source || "Not available"}
-          </div>
-        )}
-
-        <div className="blacklist-history-line">
-          <span>
-            Prev. Complaints:{" "}
-            <strong>
-              {caseItem.blacklist_intel?.previous_complaints.length ?? 0}
-            </strong>
-          </span>
-          <span>
-            Prev. Blocks/Notices:{" "}
-            <strong>
-              {caseItem.blacklist_intel?.previous_actions.length ?? 0}
-            </strong>
-          </span>
-        </div>
-      </section>
-
-      {/* 2c. Payment Intelligence & Evidence */}
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <CreditCard size={14} />
-          <h4>Payment Intelligence</h4>
-          <span className="dock-mini-stat">
-            Risk {caseItem.payment_intel.payment_risk_score}%
-          </span>
-        </div>
-
-        <div className="evidence-meta-grid">
-          <div>
-            <strong>Modes:</strong>{" "}
-            {caseItem.payment_intel.modes.length
-              ? caseItem.payment_intel.modes.join(", ")
-              : "Not available"}
-          </div>
-          <div>
-            <strong>Gateway:</strong>{" "}
-            {caseItem.payment_intel.gateway_domain ??
-              caseItem.payment_intel.gateway ??
-              "Not available"}{" "}
-            ({caseItem.payment_intel.illegal_gateway_indicator})
-          </div>
-          <div className="mono">
-            <strong>UPI IDs:</strong>{" "}
-            {caseItem.payment_intel.upi_ids.length
-              ? caseItem.payment_intel.upi_ids.join(", ")
-              : "Not available"}
-          </div>
-          {caseItem.payment_intel.qr_payloads?.length ? (
-            <div className="mono">
-              <strong>QR Decoded:</strong>{" "}
-              {caseItem.payment_intel.qr_payloads.join(" | ")}
-            </div>
-          ) : null}
-        </div>
-
-        {caseItem.payment_intel.payment_evidence?.length ? (
-          <ul className="payment-evidence-list">
-            {caseItem.payment_intel.payment_evidence.map((ev, idx) => (
-              <li key={`${ev.method}-${idx}`}>
-                <strong>{ev.method}</strong>: {ev.text}{" "}
-                <span className="mono">
-                  [{ev.element_or_image} @ {ev.page_url}]
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="blacklist-empty">
-            Per-method evidence: Not available
-          </div>
-        )}
-      </section>
-
-      {/* 3. AI Classification + Red Flags & Authorised Scoring Config */}
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <Cpu size={14} />
-          <h4>AI Classification Recommendation</h4>
-          <span className="advisory-tag">System — Not Verified</span>
-        </div>
-
-        <div className="blacklist-summary-row">
-          <span>
-            Type: <strong>{caseItem.website_risk.website_type || "Undetermined"}</strong>{" "}
-            / <strong>{caseItem.website_risk.fraud_type || "Undetermined"}</strong>
-          </span>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            onClick={() => void onClassifyCase(caseItem.id)}
-          >
-            <RefreshCw size={10} />
-            Run AI
-          </button>
-        </div>
-        <div className="evidence-meta-grid">
-          <div>
-            <strong>Confidence:</strong> {caseItem.website_risk.ai_confidence}% (
-            Source: {caseItem.website_risk.classification_source ?? "RULE"})
           </div>
           {caseItem.website_risk.ai_reasons?.length ? (
-            <ul className="payment-evidence-list">
-              {caseItem.website_risk.ai_reasons.map((r, idx) => (
+            <ul className="evws-ai-reasons">
+              {caseItem.website_risk.ai_reasons.slice(0, 3).map((r, idx) => (
                 <li key={`ai-r-${idx}`}>{r}</li>
               ))}
             </ul>
-          ) : (
-            <div className="blacklist-empty">
-              Click Run AI to generate local LLM reasons.
+          ) : null}
+        </section>
+
+        <section className="evws-card evws2-card">
+          <div className="evws-card-head">
+            <div className="evws-head-title">
+              <Flag size={16} color="#a84a3b" />
+              <h4>Red Flags &amp; Risk Assessment</h4>
             </div>
-          )}
+            <span
+              className={`evws-risk-pill risk-${caseItem.website_risk.risk_level.toLowerCase()}`}
+            >
+              {caseItem.website_risk.risk_level} —{" "}
+              {caseItem.website_risk.red_flag_percentage}%
+            </span>
+          </div>
+
+          <div className="evws2-kpi-grid">
+            <div className="evws2-kpi tint-red">
+              <span className="evws-kpi-k">Payment Risk</span>
+              <strong className="evws2-kpi-v">
+                {caseItem.payment_intel.payment_risk_score}%
+              </strong>
+            </div>
+            <div className="evws2-kpi tint-red">
+              <span className="evws-kpi-k">Red-Flag</span>
+              <strong className="evws2-kpi-v evws-text-red">
+                {caseItem.website_risk.red_flag_percentage}%
+              </strong>
+            </div>
+            <div className="evws2-kpi">
+              <span className="evws-kpi-k">Flag Count</span>
+              <strong className="evws2-kpi-v">{flagCount}</strong>
+            </div>
+            <div className="evws2-kpi">
+              <span className="evws-kpi-k">Weighted Score</span>
+              <strong className="evws2-kpi-v">
+                {weightedScore} / {maxWeight}
+              </strong>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* ================= ROW 2: 58/42 MAIN CONTENT SPLIT ================= */}
+      <div className="evws2-row-main">
+        {/* LEFT MAIN: Evidence (side-by-side) + Infrastructure Correlation + Blacklist/Payment */}
+        <div className="evws-col">
+          <section className="evws-card evws2-card">
+            <div className="evws-card-head">
+              <div className="evws-head-title">
+                <ImageIcon size={16} color="#c5a059" />
+                <h4>Evidence</h4>
+              </div>
+              <span className="evws-pill-amber">
+                System assessment — not verified
+              </span>
+            </div>
+
+            <div className="evws2-evidence-split">
+              <div className="evws2-ev-media">
+                <div className="evws-preview-frame">
+                  <img
+                    src={activeThumbUrl}
+                    alt={`Evidence preview for ${caseItem.domain}`}
+                    className="evws-preview-img"
+                    onLoad={() => setEvidenceViewed(true)}
+                  />
+                </div>
+                <div className="evws-tabs" role="tablist" aria-label="Evidence view tabs">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={evidenceTab === "gradcam"}
+                    className={`evws-tab ${evidenceTab === "gradcam" ? "active" : ""}`}
+                    onClick={() => setEvidenceTab("gradcam")}
+                  >
+                    Grad-CAM
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={evidenceTab === "capture"}
+                    className={`evws-tab ${evidenceTab === "capture" ? "active" : ""}`}
+                    onClick={() => setEvidenceTab("capture")}
+                  >
+                    Capture
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={evidenceTab === "metadata"}
+                    className={`evws-tab ${evidenceTab === "metadata" ? "active" : ""}`}
+                    onClick={() => setEvidenceTab("metadata")}
+                  >
+                    Metadata
+                  </button>
+                </div>
+              </div>
+
+              <div className="evws2-ev-meta">
+                <ul className="evws-meta-list">
+                  <li>
+                    <strong>Outcome:</strong> {caseItem.capture.status} (HTTP{" "}
+                    {caseItem.capture.http_status ?? "N/A"})
+                  </li>
+                  <li>
+                    <strong>Captured:</strong>{" "}
+                    <span className="mono">
+                      {caseItem.capture.captured_at || "Not available"}
+                    </span>
+                  </li>
+                  <li>
+                    <strong>Intel Source:</strong>{" "}
+                    {caseItem.capture.intelligence_source ||
+                      "Playwright Passive Collector (sidecar/capture.py); Local DNS Resolver; WHOIS/RDAP; TLS Probe; Local Threat Feeds"}
+                  </li>
+                  <li>
+                    <strong>Page Title:</strong>{" "}
+                    {caseItem.capture.page_title || "Not available"}
+                  </li>
+                  <li>
+                    <strong>Redirects:</strong>{" "}
+                    <span className="mono">
+                      {caseItem.capture.redirect_chain?.length
+                        ? caseItem.capture.redirect_chain.join(" → ")
+                        : `${caseItem.raw_url} → ${caseItem.final_url}`}
+                    </span>
+                  </li>
+                  {caseItem.capture.html_metadata && (
+                    <li>
+                      <strong>HTML Metadata:</strong>{" "}
+                      <span className="mono">
+                        {[
+                          caseItem.capture.html_metadata.lang &&
+                            `lang=${caseItem.capture.html_metadata.lang}`,
+                          caseItem.capture.html_metadata.generator &&
+                            `generator=${caseItem.capture.html_metadata.generator}`,
+                          caseItem.capture.html_metadata.canonical_url &&
+                            `canonical=${caseItem.capture.html_metadata.canonical_url}`,
+                          caseItem.capture.html_metadata.meta_description &&
+                            `desc="${caseItem.capture.html_metadata.meta_description.slice(0, 90)}"`,
+                          (caseItem.capture.html_metadata.external_script_domains?.length ??
+                            0) > 0 &&
+                            `3p-scripts=${caseItem.capture.html_metadata.external_script_domains!.join(", ")}`,
+                          (caseItem.capture.html_metadata.form_actions?.length ?? 0) > 0 &&
+                            `form-actions=${caseItem.capture.html_metadata.form_actions!.join(", ")}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" | ") || "Standard / none extracted"}
+                      </span>
+                    </li>
+                  )}
+                  {caseItem.capture.qr_image_sha256 && (
+                    <li>
+                      <strong>QR Image SHA256:</strong>
+                      <div className="evws-hash-wrap mono">
+                        {caseItem.capture.qr_image_sha256}
+                      </div>
+                    </li>
+                  )}
+                  {caseItem.capture.error_detail && (
+                    <li className="evws-err-text">
+                      <strong>Detail:</strong> {caseItem.capture.error_detail}
+                    </li>
+                  )}
+                  {qrDataUrl && (
+                    <li className="evws-qr-inline">
+                      <img
+                        src={qrDataUrl}
+                        alt="Extracted QR evidence"
+                        className="evws-qr-thumb"
+                      />
+                      <span>Extracted QR Evidence</span>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            </div>
+
+            <div className="evws-vault-section">
+              <div className="evws-vault-footer" style={{ borderTop: "none", paddingTop: 0 }}>
+                <span className="mono evws-vault-sha">
+                  <strong>Evidence Vault ({vaultRows.length}):</strong>{" "}
+                  SHA256: {caseItem.capture.screenshot_sha256?.slice(0, 24) ?? "N/A"}...
+                </span>
+                <div className="evws-vault-btns">
+                  <button
+                    type="button"
+                    className="evws-mini-btn"
+                    onClick={async () => {
+                      try {
+                        const res = await verifyEvidenceIntegrity(caseItem.id);
+                        setIntegrityResult(res);
+                        setAuditEntries(await listAuditEntries(caseItem.id, 15));
+                      } catch (err) {
+                        setStatusIsError(true);
+                        setStatusMessage(
+                          err instanceof Error
+                            ? err.message
+                            : "Hash verification failed"
+                        );
+                      }
+                    }}
+                  >
+                    <ShieldCheck size={12} />
+                    <span>Verify Hashes</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="evws-mini-btn"
+                    onClick={handleCopyHash}
+                  >
+                    <Copy size={12} />
+                    <span>{hashCopied ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {vaultRows.length > 0 && (
+                <ul className="evws2-vault-inline">
+                  {vaultRows.map((ef) => (
+                    <li key={ef.id} className="mono">
+                      <FileText size={11} />
+                      <span className="evws-vault-kind">[{ef.file_kind}]</span>
+                      <span>{ef.sha256.slice(0, 14)}…</span>
+                      <span className="evws-vault-size">
+                        ({Math.max(1, Math.round(ef.size_bytes / 1024))} KB)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {integrityResult && (
+                <div
+                  className={`evws-toast ${integrityResult.all_valid ? "ok" : "err"}`}
+                >
+                  {integrityResult.all_valid
+                    ? `All ${integrityResult.checked_count} evidence file hashes verified OK.`
+                    : `Integrity alert: ${integrityResult.mismatch_count} mismatch, ${integrityResult.missing_count} missing.`}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="evws-card evws2-card">
+            <div className="evws-card-head">
+              <div className="evws-head-title">
+                <Link2 size={16} color="#c5a059" />
+                <h4>Infrastructure Correlation</h4>
+              </div>
+              <span className="evws-pill-muted">
+                {caseItem.related_domains.length} connected links
+              </span>
+            </div>
+
+            <div className="evws-corr-graph">
+              <CorrelationGraph
+                rootDomain={caseItem.domain}
+                relatedDomains={caseItem.related_domains}
+              />
+            </div>
+
+            {caseItem.related_domains.length > 0 && (
+              <ul className="evws-corr-list">
+                {caseItem.related_domains.map((rel, idx) => (
+                  <li key={`${rel.domain}-${idx}`}>
+                    <span className="evws-corr-name">
+                      <Link2 size={12} />
+                      <span className="mono">{rel.domain}</span>{" "}
+                      <span className="evws-muted">({rel.relation_type})</span>
+                    </span>
+                    <span
+                      className={`evws-strength-pill str-${(
+                        rel.strength ?? "Medium"
+                      ).toLowerCase()}`}
+                    >
+                      {rel.strength ?? "Medium"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <div className="evws-sub-2up">
+            <section className="evws-card evws2-card">
+              <div className="evws-card-head compact">
+                <div className="evws-head-title">
+                  <Ban size={14} color="#a84a3b" />
+                  <h4>Blacklist &amp; Prior History</h4>
+                </div>
+                <button
+                  type="button"
+                  className="evws-mini-btn"
+                  onClick={() => void onRecheckBlacklist(caseItem.id)}
+                >
+                  <RefreshCw size={10} />
+                </button>
+              </div>
+              <ul className="evws-compact-list">
+                <li>
+                  • Status:{" "}
+                  <strong>
+                    {caseItem.blacklist_intel?.status ?? caseItem.blacklist_status}
+                  </strong>{" "}
+                  {caseItem.blacklist_source
+                    ? `(${caseItem.blacklist_source})`
+                    : ""}
+                </li>
+                <li>
+                  • Complaints:{" "}
+                  {caseItem.blacklist_intel?.previous_complaints.length ?? 0}
+                </li>
+                <li>
+                  • Blocks:{" "}
+                  {caseItem.blacklist_intel?.previous_actions.length ?? 0}
+                </li>
+              </ul>
+            </section>
+
+            <section className="evws-card evws2-card">
+              <div className="evws-card-head compact">
+                <div className="evws-head-title">
+                  <CreditCard size={14} color="#c5a059" />
+                  <h4>Payment Intelligence</h4>
+                </div>
+              </div>
+              <ul className="evws-compact-list">
+                <li>
+                  • UPI IDs:{" "}
+                  <span className="mono">
+                    {caseItem.payment_intel.upi_ids.length
+                      ? caseItem.payment_intel.upi_ids.join(", ")
+                      : "None"}
+                  </span>
+                </li>
+                <li>
+                  • Modes:{" "}
+                  {caseItem.payment_intel.modes.length
+                    ? caseItem.payment_intel.modes.join(", ")
+                    : "Not available"}
+                </li>
+                <li>
+                  • Gateway:{" "}
+                  <span className="mono">
+                    {caseItem.payment_intel.gateway_domain ??
+                      caseItem.payment_intel.gateway ??
+                      "Not available"}
+                  </span>
+                </li>
+              </ul>
+            </section>
+          </div>
         </div>
-      </section>
 
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <Sliders size={14} />
-          <h4>Red Flags &amp; Risk Breakdown</h4>
-          <span className="dock-mini-stat">
-            {caseItem.website_risk.risk_level} •{" "}
-            {caseItem.website_risk.red_flag_percentage}%
-          </span>
+        {/* RIGHT MAIN: Tagged Red Flag List + Legal Action: Sec 79(3)(b) Notice */}
+        <div className="evws-col">
+          <section className="evws-card evws2-card">
+            <div className="evws-card-head">
+              <div className="evws-head-title">
+                <Flag size={15} color="#a84a3b" />
+                <h4>Tagged Red Flag List</h4>
+              </div>
+              <span className="evws-pill-muted">{combinedFlags.length} flags</span>
+            </div>
+            <ul className="evws-flag-list">
+              {combinedFlags.map((f) => (
+                <li key={f.key} className="evws-flag-row">
+                  <span className={`evws-flag-badge sev-${f.severity.toLowerCase()}`}>
+                    <Flag size={11} />
+                    {f.category} - {f.severity}
+                  </span>
+                  <span className="evws-flag-desc" title={f.reason}>
+                    {f.label}
+                  </span>
+                  <span className={`evws-flag-weight sev-${f.severity.toLowerCase()}`}>
+                    +{f.weight}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="evws-card evws2-card evws-card-grow">
+            <div className="evws-card-head">
+              <div className="evws-head-title">
+                <Scale size={16} color="#c5a059" />
+                <h4>Legal Action: Sec 79(3)(b) Notice</h4>
+              </div>
+              <span className="evws-pill-amber">{action}</span>
+            </div>
+
+            <label className="evws-check-row">
+              <input
+                type="checkbox"
+                checked={evidenceViewed}
+                onChange={(e) => setEvidenceViewed(e.target.checked)}
+              />
+              <span>Evidence &amp; SHA-256 verified by officer</span>
+            </label>
+
+            <div className="evws-stamp-grid">
+              {VERIFICATION_STAMPS.map(({ value, label, Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`evws-stamp ${
+                    status === value ? "active" : ""
+                  } stamp-${value.toLowerCase().replace(/\s+/g, "-")}`}
+                  onClick={() => setStatus(value)}
+                >
+                  <Icon size={13} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="evws-orig-ai">
+              <strong>Preserved Original AI Result</strong>
+              <div>
+                {caseItem.website_risk.ai_original_website_type ??
+                  caseItem.website_risk.website_type}{" "}
+                /{" "}
+                {caseItem.website_risk.ai_original_fraud_type ??
+                  caseItem.website_risk.fraud_type}{" "}
+                (
+                {caseItem.website_risk.ai_original_confidence ??
+                  caseItem.website_risk.ai_confidence}
+                %)
+              </div>
+            </div>
+
+            <div className="evws-select-row">
+              <label>
+                <span>Website</span>
+                <select
+                  value={websiteType}
+                  onChange={(e) => setWebsiteType(e.target.value)}
+                  aria-label="Verified Website Type"
+                >
+                  {Array.from(
+                    new Set(
+                      [
+                        ...classificationTypes
+                          .filter((t) => t.enabled)
+                          .map((t) => t.label),
+                        websiteType,
+                      ].filter(Boolean)
+                    )
+                  ).map((wt) => (
+                    <option key={`wt-${wt}`} value={wt}>
+                      {wt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                <span>Fraud</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  aria-label="Verified Fraud Category"
+                >
+                  {Array.from(
+                    new Set(
+                      [
+                        ...classificationTypes
+                          .filter((t) => t.enabled)
+                          .map((t) => t.label),
+                        category,
+                      ].filter(Boolean)
+                    )
+                  ).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                <span>Action</span>
+                <select
+                  value={action}
+                  onChange={(e) =>
+                    setAction(e.target.value as RecommendedAction)
+                  }
+                  aria-label="Recommended Action"
+                >
+                  {(
+                    [
+                      "Monitor",
+                      "Verify",
+                      "Block",
+                      "Notice",
+                      "Other",
+                    ] as RecommendedAction[]
+                  ).map((act) => (
+                    <option key={act} value={act}>
+                      {act}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {flagDecisions.length > 0 && (
+              <div className="evws-flag-confirm">
+                <div className="evws-subhead-sm">Confirm Individual Red Flags</div>
+                <div className="evws-fc-list">
+                  {flagDecisions.map((fd, idx) => {
+                    const sev = combinedFlags[idx]?.severity ?? "Medium";
+                    return (
+                      <div
+                        key={`${fd.category}-${fd.flag_label}-${idx}`}
+                        className="evws-fc-row"
+                      >
+                        <span
+                          className={`evws-fc-sev sev-${sev.toLowerCase()}`}
+                        >
+                          {sev}
+                        </span>
+                        <span className="evws-fc-label">{fd.flag_label}</span>
+                        <div className="evws-fc-btns">
+                          {(["Confirmed", "Rejected"] as const).map((dec) => (
+                            <button
+                              key={dec}
+                              type="button"
+                              className={`evws-fc-btn ${
+                                fd.decision === dec
+                                  ? `active-${dec.toLowerCase()}`
+                                  : ""
+                              }`}
+                              onClick={() => handleFlagDecision(idx, dec)}
+                            >
+                              {dec === "Confirmed" ? "Yes" : "No"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <input
+              type="text"
+              className="evws-input"
+              value={supportingInput}
+              onChange={(e) => setSupportingInput(e.target.value)}
+              placeholder="Supporting evidence refs (e.g. page.png SHA256; WHOIS)"
+              aria-label="Supporting evidence"
+            />
+
+            <textarea
+              className="evws-textarea"
+              rows={2}
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="Officer remarks / override rationale..."
+            />
+
+            <div className="evws-draft-section">
+              <div className="evws-draft-head">
+                <strong>Sec 79(3)(b) Draft Inputs</strong>
+                <button
+                  type="button"
+                  className="evws-mini-btn"
+                  onClick={() => setShowTplEditor((v) => !v)}
+                >
+                  {showTplEditor ? "Hide Template" : "Category Template"}
+                </button>
+              </div>
+
+              {showTplEditor && (
+                <div className="evws-tpl-editor">
+                  <input
+                    type="text"
+                    className="evws-input"
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    placeholder={`Template name for ${category}`}
+                  />
+                  <textarea
+                    className="evws-textarea"
+                    rows={2}
+                    value={tplBody}
+                    onChange={(e) => setTplBody(e.target.value)}
+                    placeholder="Approved Sec 79(3)(b) template text..."
+                  />
+                  <button
+                    type="button"
+                    className="evws-mini-btn"
+                    onClick={() => void handleSaveCategoryTemplate()}
+                  >
+                    Save Template
+                  </button>
+                  {activeCategoryTpl && activeOfficer?.is_authorised_config && (
+                    <button
+                      type="button"
+                      className="evws-mini-btn"
+                      onClick={() =>
+                        void handleApproveCategoryTemplate(
+                          !activeCategoryTpl.is_approved
+                        )
+                      }
+                    >
+                      {activeCategoryTpl.is_approved
+                        ? "Revoke Approval"
+                        : "Approve Template"}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="evws-draft-grid">
+                <label>
+                  <span>Intermediary / Registrar</span>
+                  <input
+                    type="text"
+                    className="evws-input"
+                    value={noticeOpts.intermediary_name ?? ""}
+                    onChange={(e) =>
+                      setNoticeOpts((p) => ({
+                        ...p,
+                        intermediary_name: e.target.value,
+                      }))
+                    }
+                    placeholder="Registrar / Intermediary"
+                  />
+                </label>
+                <label>
+                  <span>Intermediary Nodal email</span>
+                  <input
+                    type="text"
+                    className="evws-input"
+                    value={noticeOpts.intermediary_email ?? ""}
+                    onChange={(e) =>
+                      setNoticeOpts((p) => ({
+                        ...p,
+                        intermediary_email: e.target.value,
+                      }))
+                    }
+                    placeholder="nodal@domain.example"
+                  />
+                </label>
+                <label>
+                  <span>Legal provisions</span>
+                  <input
+                    type="text"
+                    className="evws-input"
+                    value={noticeOpts.legal_provisions ?? ""}
+                    onChange={(e) =>
+                      setNoticeOpts((p) => ({
+                        ...p,
+                        legal_provisions: e.target.value,
+                      }))
+                    }
+                    placeholder="IT Act s.66D"
+                  />
+                </label>
+                <label>
+                  <span>Compliance window hrs</span>
+                  <input
+                    type="text"
+                    className="evws-input"
+                    value={noticeOpts.compliance_window_hours ?? ""}
+                    onChange={(e) =>
+                      setNoticeOpts((p) => ({
+                        ...p,
+                        compliance_window_hours: e.target.value,
+                      }))
+                    }
+                    placeholder="36"
+                  />
+                </label>
+              </div>
+
+              {!activeOfficer?.is_issuing_authority && (
+                <div className="evws-toast warn">
+                  H5 Gate: Active officer is {activeOfficer?.rank ?? "Investigator"}.
+                  Switch to DIG/Supervisor to generate Draft Sec 79(3)(b) Notice.
+                </div>
+              )}
+            </div>
+
+            {auditEntries.length > 0 && (
+              <div className="evws-audit-mini">
+                <strong>Recent Audit ({auditEntries.length})</strong>
+                <span className="mono">
+                  {auditEntries[0].action} · {auditEntries[0].created_at}
+                </span>
+              </div>
+            )}
+
+            <div className="evws-action-bar">
+              <button
+                type="button"
+                className="evws-btn-save"
+                disabled={
+                  saving ||
+                  status === "Pending" ||
+                  (status === "Confirmed" &&
+                    /^(benign|undetermined)/i.test(category)) ||
+                  (status === "Confirmed" && !evidenceViewed) ||
+                  (category !== caseItem.website_risk.fraud_type &&
+                    !remarks.trim())
+                }
+                onClick={handleSaveVerification}
+              >
+                <CheckCircle2 size={15} />
+                <span>{saving ? "Saving..." : "Save Decision"}</span>
+              </button>
+              <button
+                type="button"
+                className="evws-btn-export"
+                disabled={!isConfirmed}
+                title={
+                  isConfirmed
+                    ? "Draft Section 79(3)(b) DOCX"
+                    : "Confirm verification first"
+                }
+                onClick={() => handleNotice("docx")}
+              >
+                <FileText size={14} />
+                <span>DOCX</span>
+              </button>
+              <button
+                type="button"
+                className="evws-btn-export"
+                disabled={!isConfirmed}
+                title={
+                  isConfirmed
+                    ? "Draft Section 79(3)(b) PDF"
+                    : "Confirm verification first"
+                }
+                onClick={() => handleNotice("pdf")}
+              >
+                <FileText size={14} />
+                <span>PDF</span>
+              </button>
+            </div>
+
+            {statusMessage && (
+              <div
+                className={`evws-toast ${statusIsError ? "err" : "ok"}`}
+                role={statusIsError ? "alert" : "status"}
+              >
+                {statusMessage}
+              </div>
+            )}
+            {lastNotice && (
+              <div className="evws-toast ok mono">
+                DRAFT READY · DOCX {lastNotice.docx_sha256.slice(0, 12)}… · PDF{" "}
+                {lastNotice.pdf_sha256.slice(0, 12)}…
+              </div>
+            )}
+          </section>
         </div>
+      </div>
 
-        <div className="risk-summary-grid">
-          <div>
-            <strong>Payment Risk:</strong>{" "}
-            {caseItem.payment_intel.payment_risk_score}%
-          </div>
-          <div>
-            <strong>Red-Flag %:</strong>{" "}
-            {caseItem.website_risk.red_flag_percentage}%
-          </div>
-          <div>
-            <strong>Flag Count:</strong>{" "}
-            {caseItem.website_risk.flag_count ??
-              caseItem.website_risk.website_red_flags.length +
-              caseItem.payment_intel.payment_red_flags.length}
-          </div>
-          <div>
-            <strong>Weighted:</strong>{" "}
-            {caseItem.website_risk.weighted_score ??
-              caseItem.website_risk.website_red_flags.reduce(
-                (s, f) => s + f.weight,
-                0
-              )}{" "}
-            / {caseItem.website_risk.max_applicable_weight ?? 100}
-          </div>
-        </div>
-
-        {caseItem.website_risk.applicable_criteria?.length ? (
-          <div className="criteria-line">
-            <strong>Applicable:</strong>{" "}
-            {caseItem.website_risk.applicable_criteria.join(", ")}
-          </div>
-        ) : null}
-        {caseItem.website_risk.excluded_criteria?.length ? (
-          <div className="criteria-excluded-line">
-            <strong>Excluded (unchecked, not counted safe):</strong>{" "}
-            {caseItem.website_risk.excluded_criteria.join("; ")}
-          </div>
-        ) : null}
-
-        <ul className="red-flags-reasons-list">
-          {caseItem.payment_intel.payment_red_flags.map((pf, idx) => (
-            <li key={`pf-${pf.code}-${idx}`}>
-              <strong>[Payment] {pf.label}</strong> (+{pf.weight}): {pf.reason}
-            </li>
-          ))}
-          {caseItem.website_risk.website_red_flags.map((wf, idx) => (
-            <li key={`wf-${wf.label}-${idx}`}>
-              <strong>[{wf.category}] {wf.label}</strong> (+{wf.weight}):{" "}
-              {wf.reason}
-            </li>
-          ))}
-        </ul>
-
-        <div className="weights-auth-header">
-          <span>
-            Config Access:{" "}
-            <strong>
+      {/* ================= ROW 3: FULL-WIDTH CONFIG BAR ================= */}
+      <section className="evws-card evws2-card evws2-config-bar">
+        <div className="evws2-cfg-head">
+          <div className="evws-head-title">
+            <Settings2 size={15} color="#c5a059" />
+            <h4>
+              Config Access:{" "}
               {activeOfficer?.is_authorised_config
                 ? `${activeOfficer.role} (Authorised)`
                 : `${activeOfficer?.role ?? "Investigator"} (Read-Only)`}
-            </strong>
-          </span>
+            </h4>
+          </div>
+          <div className="evws-th-group">
+            <span>Threshold:</span>
+            <label className="evws-th-pill med">
+              Med:
+              <input
+                type="number"
+                min={1}
+                max={97}
+                disabled={!activeOfficer?.is_authorised_config}
+                value={weights.threshold_medium}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    threshold_medium: Number(e.target.value),
+                  }))
+                }
+              />
+            </label>
+            <label className="evws-th-pill high">
+              High:
+              <input
+                type="number"
+                min={2}
+                max={98}
+                disabled={!activeOfficer?.is_authorised_config}
+                value={weights.threshold_high}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    threshold_high: Number(e.target.value),
+                  }))
+                }
+              />
+            </label>
+            <label className="evws-th-pill crit">
+              Crit:
+              <input
+                type="number"
+                min={3}
+                max={100}
+                disabled={!activeOfficer?.is_authorised_config}
+                value={weights.threshold_critical}
+                onChange={(e) =>
+                  setWeights((prev) => ({
+                    ...prev,
+                    threshold_critical: Number(e.target.value),
+                  }))
+                }
+              />
+            </label>
+            <button
+              type="button"
+              className="evws-btn-dark"
+              disabled={!activeOfficer?.is_authorised_config}
+              onClick={() => void handleSaveWeights()}
+            >
+              Save Config
+            </button>
+          </div>
         </div>
 
-        <div className="sliders-compact">
+        <div className="evws2-sliders-inline">
           {(
             [
               ["weight_domain_age", "Domain Age"],
@@ -848,8 +1290,8 @@ export function BoardPinboard({
               ["weight_blacklist_match", "Blacklist"],
             ] as Array<[keyof ScoringWeightsConfig, string]>
           ).map(([key, label]) => (
-            <label key={key} className="slider-compact-row">
-              <span>{label}</span>
+            <label key={key} className="evws-slider-row">
+              <span className="evws-slider-lbl">{label}</span>
               <input
                 type="range"
                 min={0}
@@ -863,416 +1305,13 @@ export function BoardPinboard({
                   }))
                 }
               />
-              <span className="mono">{weights[key]}</span>
+              <span className="evws-slider-val mono">{weights[key]}</span>
             </label>
           ))}
         </div>
-
-        <div className="thresholds-row">
-          <label>
-            Med
-            <input
-              type="number"
-              min={1}
-              max={97}
-              disabled={!activeOfficer?.is_authorised_config}
-              value={weights.threshold_medium}
-              onChange={(e) =>
-                setWeights((prev) => ({
-                  ...prev,
-                  threshold_medium: Number(e.target.value),
-                }))
-              }
-            />
-          </label>
-          <label>
-            High
-            <input
-              type="number"
-              min={2}
-              max={98}
-              disabled={!activeOfficer?.is_authorised_config}
-              value={weights.threshold_high}
-              onChange={(e) =>
-                setWeights((prev) => ({
-                  ...prev,
-                  threshold_high: Number(e.target.value),
-                }))
-              }
-            />
-          </label>
-          <label>
-            Crit
-            <input
-              type="number"
-              min={3}
-              max={100}
-              disabled={!activeOfficer?.is_authorised_config}
-              value={weights.threshold_critical}
-              onChange={(e) =>
-                setWeights((prev) => ({
-                  ...prev,
-                  threshold_critical: Number(e.target.value),
-                }))
-              }
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-copy-mini"
-            disabled={!activeOfficer?.is_authorised_config}
-            onClick={() => void handleSaveWeights()}
-          >
-            Save Config
-          </button>
-        </div>
-        {weightError && <div className="evidence-err-note">{weightError}</div>}
-        {weightSavedMsg && <div className="dock-toast">{weightSavedMsg}</div>}
+        {weightError && <div className="evws-toast err">{weightError}</div>}
+        {weightSavedMsg && <div className="evws-toast ok">{weightSavedMsg}</div>}
       </section>
-
-      {/* 4. Legal Action: Sec 79(3)(b) Notice Generator + HITL Verification */}
-      <section className="dock-card">
-        <div className="dock-card-head">
-          <Scale size={14} />
-          <h4>Legal Action: Sec 79(3)(b) Notice</h4>
-        </div>
-
-        <label className="hitl-check-row">
-          <input
-            type="checkbox"
-            checked={evidenceViewed}
-            onChange={(e) => setEvidenceViewed(e.target.checked)}
-          />
-          <span>Evidence & SHA-256 verified by officer</span>
-        </label>
-
-        <div className="hitl-stamp-grid">
-          {VERIFICATION_STAMPS.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              className={`hitl-stamp ${status === s.value ? "active" : ""} stamp-${s.value
-                .toLowerCase()
-                .replace(/\s+/g, "-")}`}
-              onClick={() => setStatus(s.value)}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="hitl-inputs">
-          <div className="original-ai-box">
-            <strong>Preserved Original AI Result:</strong>{" "}
-            {caseItem.website_risk.ai_original_website_type ??
-              caseItem.website_risk.website_type}{" "}
-            /{" "}
-            {caseItem.website_risk.ai_original_fraud_type ??
-              caseItem.website_risk.fraud_type}{" "}
-            (
-            {caseItem.website_risk.ai_original_confidence ??
-              caseItem.website_risk.ai_confidence}
-            %)
-          </div>
-
-          <select
-            value={websiteType}
-            onChange={(e) => setWebsiteType(e.target.value)}
-            aria-label="Verified Website Type"
-          >
-            {Array.from(
-              new Set([
-                ...classificationTypes.filter((t) => t.enabled).map((t) => t.label),
-                websiteType,
-              ].filter(Boolean))
-            ).map((wt) => (
-              <option key={`wt-${wt}`} value={wt}>
-                Website: {wt}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            aria-label="Verified Fraud Category"
-          >
-            {Array.from(
-              new Set([
-                ...classificationTypes.filter((t) => t.enabled).map((t) => t.label),
-                category,
-              ].filter(Boolean))
-            ).map((cat) => (
-              <option key={cat} value={cat}>
-                Fraud: {cat}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={action}
-            onChange={(e) => setAction(e.target.value as RecommendedAction)}
-            aria-label="Recommended Action"
-          >
-            {(["Monitor", "Verify", "Block", "Notice", "Other"] as RecommendedAction[]).map(
-              (act) => (
-                <option key={act} value={act}>
-                  Action: {act}
-                </option>
-              )
-            )}
-          </select>
-
-          {flagDecisions.length > 0 && (
-            <div className="flag-confirm-box">
-              <div className="flag-confirm-title">
-                Confirm Individual Red Flags:
-              </div>
-              {flagDecisions.map((fd, idx) => (
-                <div
-                  key={`${fd.category}-${fd.flag_label}-${idx}`}
-                  className="flag-confirm-row"
-                >
-                  <span>
-                    [{fd.category}] {fd.flag_label}
-                  </span>
-                  <div className="flag-confirm-btns">
-                    {(["Confirmed", "Rejected"] as const).map((dec) => (
-                      <button
-                        key={dec}
-                        type="button"
-                        className={`mini-flag-btn ${
-                          fd.decision === dec ? `active-${dec.toLowerCase()}` : ""
-                        }`}
-                        onClick={() => handleFlagDecision(idx, dec)}
-                      >
-                        {dec === "Confirmed" ? "Yes" : "No"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <input
-            type="text"
-            value={supportingInput}
-            onChange={(e) => setSupportingInput(e.target.value)}
-            placeholder="Supporting evidence refs (e.g. page.png SHA256; WHOIS)"
-            aria-label="Supporting evidence"
-          />
-
-          <textarea
-            rows={2}
-            value={remarks}
-            onChange={(e) => setRemarks(e.target.value)}
-            placeholder="Officer remarks / override rationale..."
-          />
-
-          <div className="notice-draft-inputs">
-            <div className="notice-draft-head">
-              <strong>Sec 79(3)(b) Draft Inputs (blank fields marked [MISSING]):</strong>
-              <button
-                type="button"
-                className="btn-copy-mini"
-                onClick={() => setShowTplEditor((v) => !v)}
-              >
-                {showTplEditor ? "Hide Template" : "Category Template"}
-              </button>
-            </div>
-            <div className="notice-tpl-status mono">
-              Template ({category}):{" "}
-              {activeCategoryTpl
-                ? `${activeCategoryTpl.template_name} — ${
-                    activeCategoryTpl.is_approved
-                      ? `APPROVED (${activeCategoryTpl.approved_by})`
-                      : "PENDING SUPERVISOR APPROVAL"
-                  }`
-                : "Base vetted SECTION_79_TEMPLATE.md"}
-            </div>
-            {activeCategoryTpl && activeOfficer?.is_authorised_config && (
-              <div className="legal-btn-row">
-                <button
-                  type="button"
-                  className="btn-copy-mini"
-                  onClick={() =>
-                    void handleApproveCategoryTemplate(
-                      !activeCategoryTpl.is_approved
-                    )
-                  }
-                >
-                  {activeCategoryTpl.is_approved
-                    ? "Revoke Template Approval"
-                    : "Approve Category Template"}
-                </button>
-              </div>
-            )}
-            {showTplEditor && (
-              <div className="notice-tpl-editor">
-                <input
-                  type="text"
-                  value={tplName}
-                  onChange={(e) => setTplName(e.target.value)}
-                  placeholder={`Template name for ${category}`}
-                />
-                <textarea
-                  rows={3}
-                  value={tplBody}
-                  onChange={(e) => setTplBody(e.target.value)}
-                  placeholder="Provide approved Sec 79(3)(b) template text with {{complaint.id}}, {{target.url}}, {{fraud.category}}, {{fraud.legal_provisions}}, {{evidence.sha256}}..."
-                />
-                <button
-                  type="button"
-                  className="btn-copy-mini"
-                  onClick={() => void handleSaveCategoryTemplate()}
-                >
-                  Save Template (Needs Supervisor Approval)
-                </button>
-              </div>
-            )}
-            <div className="notice-opt-grid">
-              <input
-                type="text"
-                value={noticeOpts.legal_provisions ?? ""}
-                onChange={(e) =>
-                  setNoticeOpts((p) => ({ ...p, legal_provisions: e.target.value }))
-                }
-                placeholder="Legal provisions (e.g. IT Act s.66D) — optional"
-              />
-              <input
-                type="text"
-                value={noticeOpts.intermediary_name ?? ""}
-                onChange={(e) =>
-                  setNoticeOpts((p) => ({ ...p, intermediary_name: e.target.value }))
-                }
-                placeholder="Intermediary / Registrar name"
-              />
-              <input
-                type="text"
-                value={noticeOpts.intermediary_email ?? ""}
-                onChange={(e) =>
-                  setNoticeOpts((p) => ({ ...p, intermediary_email: e.target.value }))
-                }
-                placeholder="Intermediary Nodal email"
-              />
-              <input
-                type="text"
-                value={noticeOpts.compliance_window_hours ?? ""}
-                onChange={(e) =>
-                  setNoticeOpts((p) => ({
-                    ...p,
-                    compliance_window_hours: e.target.value,
-                  }))
-                }
-                placeholder="Compliance window hrs (e.g. 36)"
-              />
-            </div>
-            {!activeOfficer?.is_issuing_authority && (
-              <div className="evidence-err-note">
-                H5 Gate: Active officer is {activeOfficer?.rank ?? "Investigator"}. Switch to DIG/Supervisor to generate Draft Sec 79(3)(b) Notice.
-              </div>
-            )}
-          </div>
-
-          {caseItem.verification.verified_by && (
-            <div className="audit-meta-line">
-              Last verified by <strong>{caseItem.verification.verified_by}</strong>{" "}
-              at {caseItem.verification.verified_at}
-            </div>
-          )}
-
-          {auditEntries.length > 0 && (
-            <div className="audit-history-mini">
-              <strong>Audit Log (Who / What / When):</strong>
-              <ul>
-                {auditEntries.slice(0, 5).map((entry) => (
-                  <li key={entry.id} className="mono">
-                    [{entry.created_at}] {entry.action}:{" "}
-                    {entry.payload.slice(0, 110)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        <div className="legal-btn-row">
-          <button
-            type="button"
-            className="btn-hitl-save"
-            disabled={saving || status === "Pending" ||
-              (status === "Confirmed" && /^(benign|undetermined)/i.test(category)) ||
-              (status === "Confirmed" && !evidenceViewed) ||
-              (category !== caseItem.website_risk.fraud_type && !remarks.trim())}
-            onClick={handleSaveVerification}
-          >
-            <CheckCircle2 size={13} />
-            {saving ? "Saving..." : "Save Decision"}
-          </button>
-          <button
-            type="button"
-            className="btn-notice-gen"
-            disabled={!isConfirmed}
-            title={
-              isConfirmed
-                ? "Draft Section 79(3)(b) DOCX"
-                : "Confirm verification first"
-            }
-            onClick={() => handleNotice("docx")}
-          >
-            <FileText size={13} />
-            DOCX
-          </button>
-          <button
-            type="button"
-            className="btn-notice-gen"
-            disabled={!isConfirmed}
-            title={
-              isConfirmed
-                ? "Draft Section 79(3)(b) PDF"
-                : "Confirm verification first"
-            }
-            onClick={() => handleNotice("pdf")}
-          >
-            <FileText size={13} />
-            PDF
-          </button>
-        </div>
-
-        {statusMessage && (
-          <div
-            className="dock-toast"
-            role={statusIsError ? "alert" : "status"}
-            style={
-              statusIsError
-                ? { borderColor: "#ef4444", color: "#fecaca", background: "rgba(127, 29, 29, 0.45)" }
-                : undefined
-            }
-          >
-            {statusMessage}
-          </div>
-        )}
-        {lastNotice && (
-          <div className="notice-draft-summary mono">
-            <div>
-              <strong>Status:</strong> {lastNotice.status} (WATERMARKED DRAFT — NEVER AUTO-SENT)
-            </div>
-            <div>
-              <strong>DOCX SHA256:</strong> {lastNotice.docx_sha256.slice(0, 18)}…
-            </div>
-            <div>
-              <strong>PDF SHA256:</strong> {lastNotice.pdf_sha256.slice(0, 18)}…
-            </div>
-            {lastNotice.missing_fields.length > 0 && (
-              <div>
-                <strong>Marked [MISSING]:</strong>{" "}
-                {lastNotice.missing_fields.join(", ")}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-    </aside>
+    </div>
   );
 }

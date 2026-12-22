@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Camera,
   Check,
@@ -274,6 +275,18 @@ export function EvidencePaperContent({
           {node.badgeText && (
             <span className={`epd-badge tone-${tone}`}>{node.badgeText}</span>
           )}
+          <button
+            type="button"
+            className="epd-back-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            title="Return to full investigation board (Esc)"
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Board</span>
+          </button>
           <button
             type="button"
             className="epd-close-btn"
