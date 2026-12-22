@@ -1,7 +1,6 @@
 import { categoryLabel, captureLabel, hasCapture } from "../services/evidence";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
   AlertTriangle,
   Briefcase,
   ChevronRight,
@@ -15,13 +14,14 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
-  Trash2,
   Upload,
   Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import type { CaseRecord, RiskLevel } from "../types/kavalan";
+import { CaseRoadScene, type CaseRoadStop } from "./CaseRoadScene";
+import "./CaseRoad.css";
 
 export type RiskFilter = "All" | RiskLevel;
 
@@ -33,7 +33,6 @@ interface TableEdgeControlsProps {
   onFilterChange: (filter: RiskFilter) => void;
   onSelectCase: (caseItem: CaseRecord) => void;
   onViewEvidence?: (caseItem: CaseRecord) => void;
-  onDeleteCase?: (caseId: string) => void;
   onIngestFile: (fileName: string, fileBytes?: number[]) => Promise<void>;
   onAnalyzeUrl: (url: string) => Promise<void>;
 }
@@ -46,56 +45,38 @@ const FILTERS: Array<{ id: RiskFilter; label: string }> = [
   { id: "Low", label: "Low" },
 ];
 
-interface DossierSlot {
-  key: string;
-  caseItem: CaseRecord;
-  isSubNode?: boolean;
-  tabLabel: string;
-  title: string;
-  subtitle: string;
-  line3: string;
-  line4: string;
-  icon: "search" | "globe" | "briefcase" | "doc";
-  badgeKind: "shield" | "risk" | "alert" | "none";
-  riskLabel?: string;
-  xPct: number;
-  yPct: number;
+const STOP_SPACING_WORLD = 4.6;
+const STOP_SPACING_PX = 295;
+const HOVER_DEBOUNCE_MS = 150;
+
+function getCaseSortDate(c: CaseRecord): string {
+  return c.domain_intel.created_at || c.capture.captured_at || "";
 }
 
-function computeTacticalSlotPositions(count: number): Array<[number, number]> {
-  if (count === 0) return [];
-  if (count === 1) return [[50, 50]];
-  if (count === 2) return [[30, 50], [70, 50]];
-  if (count === 3) return [[18, 52], [50, 38], [82, 52]];
-  if (count === 4) return [[16, 30], [42, 62], [62, 30], [84, 62]];
-  if (count === 5) return [[16, 28], [50, 28], [84, 28], [32, 72], [68, 72]];
-  if (count === 6) {
-    return [
-      [14, 24],
-      [39, 43],
-      [63, 24],
-      [87, 24],
-      [19, 73],
-      [63, 73],
-    ];
+function formatShortDate(raw: string): string {
+  if (!raw) return "Unknown";
+  return raw.slice(0, 10);
+}
+
+function getRelationStyle(relType: string): {
+  label: string;
+  color: string;
+  dashed: boolean;
+} {
+  const r = relType.toLowerCase();
+  if (r.includes("shared ip")) {
+    return { label: "Shared IP", color: "#d4845a", dashed: false };
   }
-  // Dynamic staggered grid for 7+ cases (3 per row, vertically balanced)
-  const cols = 3;
-  const rows = Math.ceil(count / cols);
-  const out: Array<[number, number]> = [];
-  for (let i = 0; i < count; i++) {
-    const r = Math.floor(i / cols);
-    const c = i % cols;
-    const itemsInRow = r === rows - 1 ? count - r * cols : cols;
-    const xPct =
-      itemsInRow === 1
-        ? 50
-        : 16 + (c / (itemsInRow - 1)) * 68;
-    const stagger = itemsInRow >= 3 && c === 1 ? (r % 2 === 0 ? 4 : -4) : 0;
-    const yPct = 100 / (rows * 2) + (r / rows) * 100 + stagger;
-    out.push([xPct, yPct]);
+  if (r.includes("shared ssl") || r.includes("ssl") || r.includes("tls")) {
+    return { label: "Shared SSL", color: "#2dd4bf", dashed: false };
   }
-  return out;
+  if (r.includes("redirect")) {
+    return { label: "Redirect", color: "#c084fc", dashed: true };
+  }
+  if (r.includes("shared ns") || r.includes("nameserver")) {
+    return { label: "Shared NS", color: "#c5a059", dashed: true };
+  }
+  return { label: relType || "Case Link", color: "#c5a059", dashed: true };
 }
 
 export function TableEdgeControls({
@@ -106,77 +87,53 @@ export function TableEdgeControls({
   onFilterChange,
   onSelectCase,
   onViewEvidence,
-  onDeleteCase,
   onIngestFile,
   onAnalyzeUrl,
 }: TableEdgeControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const prevCaseIdsRef = useRef<Set<string>>(new Set());
+
   const [ingesting, setIngesting] = useState(false);
   const [liveUrl, setLiveUrl] = useState("");
   const [scanningUrl, setScanningUrl] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
-  const [focusedSlotKey, setFocusedSlotKey] = useState<string | null>(null);
+  const [legendOpen, setLegendOpen] = useState(false);
+
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [legendOpen, setLegendOpen] = useState(true);
+  const [panX, setPanX] = useState(0);
+  const [targetStopId, setTargetStopId] = useState<string | null>(null);
+  const [arrivedStopId, setArrivedStopId] = useState<string | null>(null);
+  const [isPointerOnStop, setIsPointerOnStop] = useState<string | null>(null);
+  const [newlyAddedId, setNewlyAddedId] = useState<string | null>(null);
+
   const panDragRef = useRef<{
     active: boolean;
     startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+    origPanX: number;
+  }>({ active: false, startX: 0, origPanX: 0 });
 
-  const clampZoom = (v: number) => Math.max(0.58, Math.min(1.65, Number(v.toFixed(2))));
-
-  const handleBoardWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      const factor = e.deltaY < 0 ? 1.09 : 0.92;
-      setZoom((prev) => clampZoom(prev * factor));
-    } else {
-      setPan((prev) => ({ x: prev.x - e.deltaX * 0.7, y: prev.y - e.deltaY * 0.7 }));
+  // Deduplicate by case id/domain and order oldest → newest, tie-break by complaint_id
+  const orderedCases = useMemo(() => {
+    const source = allCases ?? cases;
+    const seen = new Set<string>();
+    const unique: CaseRecord[] = [];
+    for (const c of source) {
+      const key = `${c.id}|${c.complaint_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(c);
     }
-  };
-
-  const handleBoardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest("button, input, article.tcf-card, .tcf-nav-controls, .tcf-legend-box")) {
-      return;
-    }
-    panDragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-    };
-  };
-
-  const handleBoardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = panDragRef.current;
-    if (!d.active) return;
-    setPan({
-      x: d.origX + (e.clientX - d.startX),
-      y: d.origY + (e.clientY - d.startY),
+    return unique.sort((a, b) => {
+      const da = getCaseSortDate(a);
+      const db = getCaseSortDate(b);
+      if (da !== db) return da.localeCompare(db);
+      return a.complaint_id.localeCompare(b.complaint_id);
     });
-  };
+  }, [allCases, cases]);
 
-  const endBoardPan = () => {
-    panDragRef.current.active = false;
-  };
-
-  const fitAllBoard = () => {
-    setZoom(0.92);
-    setPan({ x: 0, y: 0 });
-  };
-
-  const resetBoardView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setFocusedSlotKey(null);
-  };
-
-  const countSource = allCases ?? cases;
+  const countSource = orderedCases;
   const getFilterCount = (id: RiskFilter): number => {
     if (id === "All") return countSource.length;
     return countSource.filter(
@@ -184,155 +141,150 @@ export function TableEdgeControls({
     ).length;
   };
 
-  // Dynamically lay out ALL real cases (no 6-card cap) + linked infrastructure nodes
-  // when fewer than 6 cases are shown under the "All" filter.
-  const dossierSlots = useMemo<DossierSlot[]>(() => {
-    const rawItems: Array<Omit<DossierSlot, "xPct" | "yPct">> = [];
+  const matchesFilter = (c: CaseRecord): boolean => {
+    if (activeFilter === "All") return true;
+    return (
+      c.website_risk.risk_level === activeFilter &&
+      (activeFilter !== "Low" || hasCapture(c))
+    );
+  };
 
-    cases.forEach((c, idx) => {
-      const isConfirmed = c.verification.status === "Confirmed";
-      const risk = c.website_risk.risk_level;
-      const riskPct = c.website_risk.red_flag_percentage;
-      const assetCount =
-        (c.capture.file_hashes?.length ?? 0) +
-        (c.capture.screenshot_sha256 ? 1 : 0) +
-        c.indicators.upi_ids.length +
-        c.related_domains.length;
-
-      rawItems.push({
-        key: c.id,
-        caseItem: c,
-        tabLabel: `CASE FILE • ${c.complaint_id}`,
-        title: c.domain,
-        subtitle: categoryLabel(c),
-        line3: `Risk Score: ${riskPct}%`,
-        line4:
-          assetCount > 0
-            ? `Evidence: ${assetCount} Logged Assets`
-            : `Status: ${c.verification.status === "Pending" ? "Pending Review" : c.verification.status}`,
-        icon: idx === 0 ? "search" : risk === "Low" ? "doc" : "briefcase",
-        badgeKind: isConfirmed
-          ? "shield"
-          : risk === "Low"
-          ? "alert"
-          : "risk",
-        riskLabel: `${risk.toUpperCase()}`,
-      });
-    });
-
-    if (activeFilter === "All" && rawItems.length < 6 && cases.length > 0) {
-      const anchor = cases.find((c) => c.id === activeCaseId) ?? cases[0];
-      const existingDomains = new Set(rawItems.map((s) => s.title));
-      const linkedExtras = anchor.related_domains.filter(
-        (r) => !existingDomains.has(r.domain)
-      );
-
-      for (const rel of linkedExtras) {
-        if (rawItems.length >= 6) break;
-        const isRedirect = rel.relation_type === "Redirect";
-        rawItems.push({
-          key: `linked:${anchor.id}:${rel.domain}`,
-          caseItem: anchor,
-          isSubNode: true,
-          tabLabel: `LINKED • ${anchor.complaint_id}`,
-          title: rel.domain,
-          subtitle: `${rel.relation_type} (${rel.strength ?? "Medium"})`,
-          line3: isRedirect ? "Redirect / Relay Endpoint" : "Shared Infrastructure",
-          line4: `Status: ${isRedirect ? "Flagged" : "Linked"}`,
-          icon: isRedirect ? "globe" : "briefcase",
-          badgeKind: "risk",
-          riskLabel: isRedirect ? "FLAGGED" : "LINKED",
-        });
+  // Detect newly added case to trigger rise-in animation & drive car to it
+  useEffect(() => {
+    const prev = prevCaseIdsRef.current;
+    if (prev.size > 0) {
+      const added = orderedCases.find((c) => !prev.has(c.id));
+      if (added) {
+        setNewlyAddedId(added.id);
+        setTargetStopId(added.id);
+        const idx = orderedCases.findIndex((c) => c.id === added.id);
+        const centerOffset = (idx - (orderedCases.length - 1) / 2) * STOP_SPACING_PX;
+        setPanX(-centerOffset);
+        window.setTimeout(() => setNewlyAddedId((cur) => (cur === added.id ? null : cur)), 1400);
       }
     }
+    prevCaseIdsRef.current = new Set(orderedCases.map((c) => c.id));
+  }, [orderedCases]);
 
-    const coords = computeTacticalSlotPositions(rawItems.length);
-    return rawItems.map((item, idx) => ({
-      ...item,
-      xPct: coords[idx]?.[0] ?? 50,
-      yPct: coords[idx]?.[1] ?? 50,
+  // Road coordinates: centered around 0
+  const roadStops = useMemo<CaseRoadStop[]>(() => {
+    const n = orderedCases.length;
+    return orderedCases.map((c, idx) => ({
+      id: c.id,
+      x: (idx - (n - 1) / 2) * STOP_SPACING_WORLD,
+      side: idx % 2 === 0 ? "above" : "below",
+      isDimmed: !matchesFilter(c),
+      isSelected: c.id === activeCaseId,
     }));
-  }, [cases, activeFilter, activeCaseId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderedCases, activeFilter, activeCaseId]);
 
-  const rowCount = Math.max(2, Math.ceil(dossierSlots.length / 3));
-  const canvasHeightPx = Math.max(500, rowCount * 225);
+  const roadLength = Math.max(14, orderedCases.length * STOP_SPACING_WORLD + 8);
+  const cameraWorldX = -panX * (STOP_SPACING_WORLD / STOP_SPACING_PX);
 
-  // Real tactical connection paths with meaningful relationship labels
-  const connections = useMemo(() => {
-    const pairs: Array<{
-      from: DossierSlot;
-      to: DossierSlot;
-      dashed: boolean;
-      label: string;
-      color: string;
-    }> = [];
+  const maxPanPx = Math.max(240, (orderedCases.length * STOP_SPACING_PX) / 2 + 180);
+  const clampPan = (v: number) => Math.max(-maxPanPx, Math.min(maxPanPx, v));
+  const clampZoom = (v: number) => Math.max(0.85, Math.min(1.18, Number(v.toFixed(2))));
 
-    const classifyConn = (
-      a: DossierSlot,
-      b: DossierSlot
-    ): { label: string; color: string; dashed: boolean } => {
-      const sub = `${a.subtitle} ${b.subtitle}`.toLowerCase();
-      if (sub.includes("redirect")) {
-        return { label: "Redirect", color: "#c084fc", dashed: true };
-      }
-      if (sub.includes("shared ssl") || sub.includes("ssl")) {
-        return { label: "Shared SSL", color: "#2dd4bf", dashed: false };
-      }
-      if (sub.includes("shared ns") || sub.includes("ns")) {
-        return { label: "Shared NS", color: "#c5a059", dashed: true };
-      }
-      if (sub.includes("shared ip")) {
-        return { label: "Shared IP", color: "#d4845a", dashed: false };
-      }
-      if (sub.includes("upi")) {
-        return { label: "Shared UPI", color: "#f43f5e", dashed: false };
-      }
-      if (a.isSubNode || b.isSubNode) {
-        return { label: "Shared Infra", color: "#c5a059", dashed: true };
-      }
-      return { label: "Case Link", color: "rgba(197, 160, 89, 0.72)", dashed: true };
-    };
-
-    for (let i = 0; i < dossierSlots.length - 1; i++) {
-      const meta = classifyConn(dossierSlots[i], dossierSlots[i + 1]);
-      pairs.push({
-        from: dossierSlots[i],
-        to: dossierSlots[i + 1],
-        ...meta,
-      });
+  // Debounced hover/focus drives the patrol car smoothly without jitter
+  const scheduleCarTarget = useCallback((stopId: string) => {
+    setIsPointerOnStop(stopId);
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
     }
-    if (dossierSlots.length >= 5) {
-      const meta = classifyConn(dossierSlots[0], dossierSlots[4]);
-      pairs.push({ from: dossierSlots[0], to: dossierSlots[4], ...meta });
-    }
-    if (dossierSlots.length >= 6) {
-      const m1 = classifyConn(dossierSlots[1], dossierSlots[5]);
-      pairs.push({ from: dossierSlots[1], to: dossierSlots[5], ...m1 });
-      const m2 = classifyConn(dossierSlots[3], dossierSlots[5]);
-      pairs.push({ from: dossierSlots[3], to: dossierSlots[5], ...m2 });
-    }
-    return pairs;
-  }, [dossierSlots]);
+    hoverTimerRef.current = window.setTimeout(() => {
+      setTargetStopId(stopId);
+    }, HOVER_DEBOUNCE_MS);
+  }, []);
 
-  const activeHighlightKey =
-    focusedSlotKey ??
-    dossierSlots.find((s) => !s.isSubNode && s.caseItem.id === activeCaseId)?.key ??
-    null;
+  const clearHover = useCallback((stopId: string) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setIsPointerOnStop((cur) => (cur === stopId ? null : cur));
+  }, []);
 
-  const connectedSlotKeys = useMemo(() => {
+  const handleCarArrive = useCallback((stopId: string) => {
+    setArrivedStopId(stopId);
+  }, []);
+
+  const handleCarDepart = useCallback(() => {
+    setArrivedStopId(null);
+  }, []);
+
+  // Show linked domains only AFTER the car has arrived at the stop & pointer is on it (or it's selected)
+  const activeLinkedStop = useMemo(() => {
+    const id = arrivedStopId;
+    if (!id) return null;
+    if (isPointerOnStop && isPointerOnStop !== id) return null;
+    return orderedCases.find((c) => c.id === id) ?? null;
+  }, [arrivedStopId, isPointerOnStop, orderedCases]);
+
+  const linkedMainCaseIds = useMemo(() => {
     const set = new Set<string>();
-    if (!activeHighlightKey) return set;
-    for (const c of connections) {
-      if (c.from.key === activeHighlightKey) set.add(c.to.key);
-      if (c.to.key === activeHighlightKey) set.add(c.from.key);
+    if (!activeLinkedStop) return set;
+    const relDomains = new Set(activeLinkedStop.related_domains.map((r) => r.domain));
+    for (const c of orderedCases) {
+      if (c.id !== activeLinkedStop.id && relDomains.has(c.domain)) {
+        set.add(c.id);
+      }
     }
     return set;
-  }, [connections, activeHighlightKey]);
+  }, [activeLinkedStop, orderedCases]);
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey) {
+      setZoom((z) => clampZoom(z * (e.deltaY < 0 ? 1.09 : 0.92)));
+    } else {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      setPanX((p) => clampPan(p - delta * 0.95));
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, article.cr-card, .cr-linked-card, .tcf-nav-controls, .tcf-legend-box")) {
+      return;
+    }
+    panDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      origPanX: panX,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = panDragRef.current;
+    if (!d.active) return;
+    setPanX(clampPan(d.origPanX + (e.clientX - d.startX)));
+  };
+
+  const endPan = () => {
+    panDragRef.current.active = false;
+  };
+
+  const handleFitAll = () => {
+    const w = stageRef.current?.clientWidth ?? 1100;
+    const needed = Math.max(400, orderedCases.length * STOP_SPACING_PX + 120);
+    setZoom(clampZoom(Math.min(1, w / needed)));
+    setPanX(0);
+  };
+
+  const handleResetView = () => {
+    setZoom(1);
+    setPanX(0);
+  };
 
   const handleScanLiveUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = liveUrl.trim();
     if (!trimmed) return;
+    // Duplicate guard
+    if (orderedCases.some((c) => c.raw_url === trimmed || c.domain === trimmed)) {
+      setIngestError(`Duplicate skipped: "${trimmed}" is already on the Case Road.`);
+      return;
+    }
     setScanningUrl(true);
     setIngestError(null);
     try {
@@ -375,33 +327,35 @@ export function TableEdgeControls({
     }
   };
 
-  const renderSlotIcon = (icon: DossierSlot["icon"]) => {
-    switch (icon) {
-      case "search":
-        return <Search size={14} />;
-      case "globe":
-        return <Globe size={14} />;
-      case "doc":
-        return <FileText size={14} />;
-      case "briefcase":
-      default:
-        return <Briefcase size={14} />;
-    }
-  };
+  const leadCase = orderedCases[0];
 
   return (
-    <div className="tcf-root" aria-label="Tactical Case File Board">
-      {/* Main Forest-Green Tactical Board Canvas (auto-expands vertically for 7+ cases) */}
+    <div className="cr-root" aria-label="Case Road Timeline">
+      {/* Main 2.5D Isometric Case Road Stage */}
       <div
-        className="tcf-canvas"
-        style={{ minHeight: `${canvasHeightPx}px` }}
-        onWheel={handleBoardWheel}
-        onPointerDown={handleBoardPointerDown}
-        onPointerMove={handleBoardPointerMove}
-        onPointerUp={endBoardPan}
-        onPointerLeave={endBoardPan}
+        ref={stageRef}
+        className="cr-stage"
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endPan}
+        onPointerLeave={endPan}
       >
-        {/* Compact Visual Legend (Top-Left) */}
+        {/* Real Three.js 2.5D Orthographic Road & Patrol Police Car */}
+        <div className="cr-canvas-layer">
+          <CaseRoadScene
+            stops={roadStops}
+            roadLength={roadLength}
+            targetStopId={targetStopId}
+            cameraX={cameraWorldX}
+            zoom={zoom}
+            arrivedVersion={0}
+            onCarArrive={handleCarArrive}
+            onCarDepart={handleCarDepart}
+          />
+        </div>
+
+        {/* Compact Legend (Top-Left) */}
         <div className={`tcf-legend-box ${legendOpen ? "open" : "closed"}`}>
           <button
             type="button"
@@ -414,7 +368,7 @@ export function TableEdgeControls({
           {legendOpen && (
             <div className="tcf-legend-items">
               <span><i className="dot brass" /> Main Case</span>
-              <span><i className="dot muted" /> Linked Infra</span>
+              <span><i className="dot muted" /> Linked Domain</span>
               <span><i className="line ip" /> Shared IP</span>
               <span><i className="line ssl" /> Shared SSL</span>
               <span><i className="line redir" /> Redirect</span>
@@ -425,8 +379,8 @@ export function TableEdgeControls({
           )}
         </div>
 
-        {/* Smooth Board Navigation Controls (Top-Right) */}
-        <div className="tcf-nav-controls" role="toolbar" aria-label="Case Board Navigation">
+        {/* Road Navigation Controls (Top-Right) */}
+        <div className="tcf-nav-controls" role="toolbar" aria-label="Case Road Navigation">
           <button
             type="button"
             className="tcf-nav-btn"
@@ -449,8 +403,8 @@ export function TableEdgeControls({
           <button
             type="button"
             className="tcf-nav-btn labeled"
-            title="Fit All Case Files"
-            onClick={fitAllBoard}
+            title="Fit All Cases on Road"
+            onClick={handleFitAll}
           >
             <Maximize2 size={13} />
             <span>Fit All</span>
@@ -459,254 +413,200 @@ export function TableEdgeControls({
             type="button"
             className="tcf-nav-btn labeled"
             title="Reset View"
-            onClick={resetBoardView}
+            onClick={handleResetView}
           >
             <RotateCcw size={13} />
             <span>Reset</span>
           </button>
         </div>
 
+        {/* Crisp HTML Folder-Tab Cards Alternating Above / Below the Road */}
         <div
-          className="tcf-stage-transform"
+          className="cr-overlay-track"
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transform: `translateX(${panX}px) scale(${zoom})`,
           }}
         >
-        {/* Subtle forensic SVG overlay: grid, reticles, map pins, connections */}
-        <svg
-          className="tcf-svg-overlay"
-          viewBox={`0 0 1200 ${canvasHeightPx}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          {/* Ruler ticks */}
-          {Array.from({ length: 19 }).map((_, i) => (
-            <line
-              key={`lt-${i}`}
-              x1={10}
-              y1={30 + i * 26}
-              x2={i % 4 === 0 ? 22 : 16}
-              y2={30 + i * 26}
-              stroke="rgba(230,235,232,0.18)"
-              strokeWidth="1"
-            />
-          ))}
-          {Array.from({ length: 19 }).map((_, i) => (
-            <line
-              key={`rt-${i}`}
-              x1={i % 4 === 0 ? 1178 : 1184}
-              y1={30 + i * 26}
-              x2={1190}
-              y2={30 + i * 26}
-              stroke="rgba(230,235,232,0.18)"
-              strokeWidth="1"
-            />
-          ))}
+          {orderedCases.length === 0 && (
+            <div className="cr-empty-road">
+              <FolderOpen size={24} color="#c5a059" />
+              <div>
+                <strong>The Case Road is empty</strong>
+                <p>Use Scan &amp; Analyze or Bulk Ingest NCRP Cases below to place your first case on the timeline.</p>
+              </div>
+            </div>
+          )}
 
-          {/* Alignment crosshairs (+) */}
-          {[
-            [330, 88],
-            [610, 265],
-            [920, 74],
-            [1110, 440],
-          ].map(([cx, cy], idx) => (
-            <g key={`pl-${idx}`} stroke="rgba(230,235,232,0.2)" strokeWidth="1.2">
-              <line x1={cx - 8} y1={cy} x2={cx + 8} y2={cy} />
-              <line x1={cx} y1={cy - 8} x2={cx} y2={cy + 8} />
-            </g>
-          ))}
+          {orderedCases.map((c, idx) => {
+            const side: "above" | "below" = idx % 2 === 0 ? "above" : "below";
+            const xPx = (idx - (orderedCases.length - 1) / 2) * STOP_SPACING_PX;
+            const isDimmed = !matchesFilter(c);
+            const isSelected = c.id === activeCaseId;
+            const isLinkedMatch = linkedMainCaseIds.has(c.id);
+            const isArrived = arrivedStopId === c.id;
+            const isNew = newlyAddedId === c.id;
+            const isConfirmed = c.verification.status === "Confirmed";
+            const risk = c.website_risk.risk_level;
+            const riskPct = c.website_risk.red_flag_percentage;
 
-          {/* Faint Compass Reticle (bottom-right) */}
-          <g transform="translate(1035, 365)" stroke="rgba(230,235,232,0.13)" fill="none">
-            <circle cx="0" cy="0" r="46" strokeWidth="1" />
-            <circle cx="0" cy="0" r="28" strokeWidth="1" strokeDasharray="4 4" />
-            <line x1="-58" y1="0" x2="58" y2="0" strokeWidth="1" />
-            <line x1="0" y1="-58" x2="0" y2="58" strokeWidth="1" />
-          </g>
+            const showLinked =
+              isArrived &&
+              activeLinkedStop?.id === c.id &&
+              c.related_domains.length > 0 &&
+              (isPointerOnStop === c.id || isSelected);
 
-          {/* Subtle Forensic Connection Lines with Relationship Labels */}
-          {connections.map((conn, idx) => {
-            const x1 = (conn.from.xPct / 100) * 1200;
-            const y1 = (conn.from.yPct / 100) * canvasHeightPx;
-            const x2 = (conn.to.xPct / 100) * 1200;
-            const y2 = (conn.to.yPct / 100) * canvasHeightPx;
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2 + (conn.dashed ? 34 : -22);
-            const lx = (x1 + x2 + 2 * mx) / 4;
-            const ly = (y1 + y2 + 2 * my) / 4;
-            const d = `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
-            const isConnActive =
-              activeHighlightKey === conn.from.key ||
-              activeHighlightKey === conn.to.key;
-            const pillW = Math.max(66, conn.label.length * 6.4 + 14);
             return (
-              <g
-                key={`c-${idx}`}
-                opacity={activeHighlightKey && !isConnActive ? 0.36 : 1}
+              <div
+                key={c.id}
+                className={`cr-stop cr-${side} ${isDimmed ? "is-dimmed" : ""} ${
+                  isNew ? "is-rising" : ""
+                }`}
+                style={{ transform: `translateX(${xPx}px)` }}
+                onMouseEnter={() => scheduleCarTarget(c.id)}
+                onMouseLeave={() => clearHover(c.id)}
               >
-                <path
-                  d={d}
-                  fill="none"
-                  stroke={isConnActive ? "#e6c980" : conn.color}
-                  strokeWidth={isConnActive ? 2.2 : conn.dashed ? 1.5 : 1.8}
-                  strokeDasharray={conn.dashed ? "5 5" : undefined}
-                />
-                <circle
-                  cx={lx}
-                  cy={ly}
-                  r="3.5"
-                  fill="#132620"
-                  stroke={isConnActive ? "#e6c980" : conn.color}
-                  strokeWidth="1.4"
-                />
-                <rect
-                  x={lx - pillW / 2}
-                  y={ly - 18}
-                  width={pillW}
-                  height={16}
-                  rx="4"
-                  fill="#132620"
-                  stroke={isConnActive ? "#e6c980" : conn.color}
-                  strokeWidth="0.9"
-                />
-                <text
-                  x={lx}
-                  y={ly - 7}
-                  textAnchor="middle"
-                  fill="#e6ebe8"
-                  fontSize="9.5"
-                  fontWeight="700"
-                  fontFamily="Inter, system-ui, sans-serif"
+                {/* Connector line & date marker */}
+                <div className="cr-stem" />
+                <div className="cr-date-marker mono">
+                  {formatShortDate(getCaseSortDate(c))}
+                </div>
+
+                {/* Folder-Tab Case Card — alternate green & light along the same side/path */}
+                <article
+                  tabIndex={0}
+                  className={[
+                    "cr-card",
+                    Math.floor(idx / 2) % 2 === 0 ? "is-theme-green" : "is-theme-light",
+                    isSelected ? "is-selected" : "",
+                    isArrived ? "is-arrived" : "",
+                    isLinkedMatch ? "is-linked-match" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onFocus={() => scheduleCarTarget(c.id)}
+                  onBlur={() => clearHover(c.id)}
+                  onClick={() => {
+                    setTargetStopId(c.id);
+                    onSelectCase(c);
+                  }}
                 >
-                  {conn.label}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* Interconnected Folder-Tab Dossier Cards */}
-        <div className="tcf-cards-layer" style={{ minHeight: `${canvasHeightPx}px` }}>
-          {dossierSlots.map((slot) => {
-            const isSelected = activeHighlightKey === slot.key;
-            const isConnected = connectedSlotKeys.has(slot.key);
-            return (
-              <article
-                key={slot.key}
-                className={[
-                  "tcf-card",
-                  isSelected ? "is-selected" : "",
-                  isConnected ? "is-connected" : "",
-                  slot.isSubNode ? "is-subnode" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                style={{
-                  left: `${slot.xPct}%`,
-                  top: `${slot.yPct}%`,
-                }}
-                onClick={() => setFocusedSlotKey(slot.key)}
-              >
-                {/* Brass Folder Tab */}
-                <div className="tcf-card-tab" aria-hidden="true" />
-
-                <div className="tcf-card-inner">
-                  <div className="tcf-card-head">
-                    <span className="tcf-card-icon">
-                      {renderSlotIcon(slot.icon)}
-                    </span>
-                    <span className="tcf-card-tab-text mono">
-                      {slot.tabLabel}
-                    </span>
-                    <span className="tcf-card-badge-slot">
-                      {slot.badgeKind === "shield" && (
-                        <ShieldCheck size={16} color="#c5a059" />
-                      )}
-                      {slot.badgeKind === "risk" && (
-                        <span className="tcf-terracotta-chip">
-                          {slot.riskLabel ?? "FLAGGED"}
-                        </span>
-                      )}
-                      {slot.badgeKind === "alert" && (
-                        <AlertTriangle size={15} color="#c5a059" />
-                      )}
-                    </span>
+                  <div className="cr-folder-back" aria-hidden="true" />
+                  <div className="cr-folder-sheets" aria-hidden="true">
+                    <span className="cr-sheet-back" />
+                    <span className="cr-sheet-front" />
                   </div>
+                  <div className="tcf-card-tab cr-file-tab">
+                    <FolderOpen size={11} />
+                    <span className="mono">{c.complaint_id}</span>
+                  </div>
+                  <div className="tcf-card-inner cr-file-body">
+                    <div className="tcf-card-head">
+                      <span className="tcf-card-icon">
+                        {idx === 0 ? (
+                          <Search size={14} />
+                        ) : risk === "Low" ? (
+                          <FileText size={14} />
+                        ) : (
+                          <Briefcase size={14} />
+                        )}
+                      </span>
+                      <span className="tcf-card-tab-text">
+                        CASE FILE
+                      </span>
+                      <span className="tcf-card-badge-slot">
+                        {isConfirmed ? (
+                          <ShieldCheck size={16} color="#b58d3d" />
+                        ) : risk === "Low" ? (
+                          <AlertTriangle size={15} color="#b58d3d" />
+                        ) : (
+                          <span className="tcf-terracotta-chip">{risk}</span>
+                        )}
+                      </span>
+                    </div>
 
-                  <div className="tcf-card-domain">{slot.title}</div>
-                  <div className="tcf-card-sub">{slot.subtitle}</div>
-                  <div className="tcf-card-meta">{slot.line3}</div>
-                  <div className="tcf-card-meta-row">
-                    <span>{slot.line4}</span>
-                    <div className="tcf-card-actions">
-                      {onViewEvidence && (
-                        <button
-                          type="button"
-                          className="tcf-mini-icon-btn"
-                          title="Open Evidence & Legal Actions"
-                          aria-label={`View evidence for ${slot.title}`}
-                          onClick={() => onViewEvidence(slot.caseItem)}
-                        >
-                          <ExternalLink size={12} />
-                        </button>
-                      )}
-                      {slot.isSubNode && (
-                        <span className="tcf-mini-icon-btn" title="Linked indicator">
-                          <Link2 size={12} />
-                        </span>
-                      )}
-                      {!slot.isSubNode && slot.badgeKind === "alert" && (
+                    <div className="tcf-card-domain">{c.domain}</div>
+                    <div className="tcf-card-sub">{categoryLabel(c)}</div>
+
+                    <div className="tcf-card-meta-row cr-clean-footer">
+                      <strong className="cr-risk-inline">{riskPct}% Risk</strong>
+                      <div className="tcf-card-actions">
+                        {onViewEvidence && (
+                          <button
+                            type="button"
+                            className="tcf-mini-icon-btn"
+                            title="Open Evidence & Legal Actions"
+                            aria-label={`View evidence for ${c.complaint_id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onViewEvidence(c);
+                            }}
+                          >
+                            <ExternalLink size={12} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="tcf-mini-icon-btn"
                           title="Ingest NCRP file"
-                          onClick={() => fileInputRef.current?.click()}
+                          aria-label="Upload NCRP export"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            fileInputRef.current?.click();
+                          }}
                         >
                           <Upload size={12} />
                         </button>
-                      )}
-                      {!slot.isSubNode && onDeleteCase && (
                         <button
                           type="button"
-                          className="tcf-mini-icon-btn tcf-delete-btn"
-                          title={`Remove ${slot.caseItem.complaint_id} from queue`}
-                          aria-label={`Delete case ${slot.caseItem.complaint_id}`}
+                          className="tcf-open-arrow"
+                          title={`Open ${c.complaint_id}`}
+                          aria-label={`Open ${c.complaint_id}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onDeleteCase(slot.caseItem.id);
+                            setTargetStopId(c.id);
+                            onSelectCase(c);
                           }}
                         >
-                          <Trash2 size={12} />
+                          <ChevronRight size={14} />
                         </button>
-                      )}
-                      {slot.isSubNode && (
-                        <span className="tcf-mini-icon-btn muted" title="Read-only linked node">
-                          <Trash2 size={11} />
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className="tcf-open-arrow"
-                        title={`Open ${slot.caseItem.complaint_id}`}
-                        aria-label={`Open ${slot.caseItem.complaint_id}`}
-                        onClick={() => onSelectCase(slot.caseItem)}
-                      >
-                        <ChevronRight size={14} />
-                      </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </article>
+                </article>
+
+                {/* Linked Domains — revealed ONLY after the police car arrives */}
+                {showLinked && (
+                  <div
+                    className={`cr-linked-tray cr-linked-${side}`}
+                    onMouseEnter={() => setIsPointerOnStop(c.id)}
+                  >
+                    {c.related_domains.slice(0, 4).map((rel, rIdx) => {
+                      const style = getRelationStyle(rel.relation_type);
+                      return (
+                        <div
+                          key={`${rel.domain}-${rIdx}`}
+                          className="cr-linked-card"
+                          style={{ borderColor: style.color }}
+                        >
+                          <span
+                            className={`cr-linked-pill ${style.dashed ? "dashed" : ""}`}
+                            style={{ borderColor: style.color, color: style.color }}
+                          >
+                            {style.label}
+                          </span>
+                          <div className="cr-linked-row">
+                            <Globe size={12} color={style.color} />
+                            <span className="mono">{rel.domain}</span>
+                            <Link2 size={11} color="#9db0a9" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
-
-          {dossierSlots.length === 0 && (
-            <div className="tcf-empty">
-              <AlertCircle size={18} />
-              <span>No cases match this risk filter.</span>
-            </div>
-          )}
-        </div>
         </div>
       </div>
 
@@ -755,12 +655,8 @@ export function TableEdgeControls({
             <FolderOpen size={13} />
             <span>
               {countSource.length} Active Cases
-              {cases[0] ?? countSource[0]
-                ? ` · ${
-                    hasCapture(cases[0] ?? countSource[0])
-                      ? "Ready"
-                      : captureLabel(cases[0] ?? countSource[0])
-                  }`
+              {leadCase
+                ? ` · ${hasCapture(leadCase) ? "Ready" : captureLabel(leadCase)}`
                 : ""}
             </span>
           </div>

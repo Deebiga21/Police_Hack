@@ -211,16 +211,6 @@ export function App() {
     [cases, activeCaseId]
   );
 
-  const handleDeleteCase = (caseId: string) => {
-    setCases((prev) => {
-      const next = prev.filter((c) => c.id !== caseId);
-      if (activeCaseId === caseId) {
-        setActiveCaseId(next[0]?.id ?? null);
-      }
-      return next;
-    });
-  };
-
   const handleSelectCase = (
     caseItem: CaseRecord,
     nextViewpoint: RoomViewpoint = "board"
@@ -268,6 +258,7 @@ export function App() {
     new Promise((resolve) => {
       setPendingPermission({ title, detail, resolve });
     });
+  void requestInternetPermission;
 
   const handleToggleOfflineMode = async () => {
     const next = !offlineMode;
@@ -309,15 +300,7 @@ export function App() {
   };
 
   const handleIngest = async (filePathOrName: string, fileBytes?: number[]) => {
-    let allowOnlineOnce = false;
-    if (offlineMode) {
-      const decision = await requestInternetPermission(
-        "Internet Access Requested — NCRP File Ingest",
-        `Kavalan is in Offline (Air-Gapped) Mode. Ingesting "${filePathOrName}" can run purely offline (local ML + local blacklist) or use the internet for passive DNS/WHOIS/TLS/browser capture.`
-      );
-      if (decision === "cancel") return;
-      allowOnlineOnce = decision === "allow_once" || decision === "online";
-    }
+    const allowOnlineOnce = !offlineMode;
     const updated = fileBytes
       ? await ingestNcrpUpload(filePathOrName, fileBytes, allowOnlineOnce)
       : await ingestNcrpFile(filePathOrName, allowOnlineOnce);
@@ -331,15 +314,7 @@ export function App() {
   };
 
   const handleAnalyzeUrl = async (url: string) => {
-    let allowOnlineOnce = false;
-    if (offlineMode) {
-      const decision = await requestInternetPermission(
-        "Internet Access Requested — URL Scan",
-        `Kavalan is in Offline (Air-Gapped) Mode. Allow passive internet access to capture screenshot, DNS, WHOIS, TLS, and payment intel for "${url}"?`
-      );
-      if (decision === "cancel") return;
-      allowOnlineOnce = decision === "allow_once" || decision === "online";
-    }
+    const allowOnlineOnce = !offlineMode;
     await runAnalyzeUrl(url, allowOnlineOnce);
   };
 
@@ -669,7 +644,7 @@ export function App() {
         </div>
         <div className="fws-body fws-body-queue">
           <TableEdgeControls
-            cases={filteredCases}
+            cases={cases}
             allCases={cases}
             activeCaseId={activeCase?.id ?? null}
             activeFilter={riskFilter}
@@ -679,7 +654,6 @@ export function App() {
               setActiveCaseId(caseItem.id);
               setWorkspaceMode("evidence");
             }}
-            onDeleteCase={handleDeleteCase}
             onIngestFile={handleIngest}
             onAnalyzeUrl={handleAnalyzeUrl}
           />

@@ -76,16 +76,26 @@ export async function getCaseDetail(caseId: string): Promise<CaseRecord> {
 
 function mockIngestRecord(filePathOrName: string): CaseRecord[] {
   const nextNum = 44160 + mockStore.length;
+  const nowIso = new Date().toISOString();
   const fileName = filePathOrName.split(/[/\\]/).pop() || "ncrp_export.csv";
   const newCase: CaseRecord = {
     ...structuredClone(MOCK_CASES[0]),
-    id: `case-00${mockStore.length + 1}`,
+    id: `case-${Date.now()}-${mockStore.length + 1}`,
     complaint_id: `TN-NCRP-2026-${nextNum}`,
     raw_url: `https://ingested-${nextNum}.test/login`,
     final_url: `https://ingested-${nextNum}.test/login`,
     domain: `ingested-${nextNum}.test`,
     intel_status: "New",
     blacklist_status: "Reported",
+    capture: {
+      ...structuredClone(MOCK_CASES[0].capture),
+      captured_at: nowIso,
+      page_title: `Ingested Report — ${fileName}`,
+    },
+    domain_intel: {
+      ...structuredClone(MOCK_CASES[0].domain_intel),
+      created_at: nowIso,
+    },
     verification: {
       status: "Pending",
       verified_category: null,
