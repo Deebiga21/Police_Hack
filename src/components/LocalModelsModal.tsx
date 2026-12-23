@@ -18,13 +18,13 @@ interface LocalModelsModalProps {
 }
 
 const RECOMMENDED_MODELS = [
-  {id:"gemma4:e4b",label:"gemma4:e4b",badge:"Default",desc:"Local complaint and website assessment"},
   {
     id: "qwen3:8b",
     label: "qwen3:8b",
-    badge: "Optional",
+    badge: "Default base",
     desc: "Auto-creates qwen3:8b-8k (8192 ctx) for Kavalan",
   },
+  { id: "gemma4:e4b", label: "gemma4:e4b", badge: "Optional", desc: "Alternative local model" },
   {
     id: "qwen3:4b",
     label: "qwen3:4b",
@@ -52,7 +52,7 @@ export function getOllamaBadgeText(
 ): { text: string; tone: "ready" | "warn" | "off" } {
   if (checking && !status) return { text: "Starting...", tone: "warn" };
   if (!status || !status.ollama_up) return { text: "AI assistant offline", tone: "off" };
-  const model = status.configured_model ?? "gemma4:e4b";
+  const model = status.configured_model ?? "qwen3:8b-8k";
   if (status.models.some(m => m.name === model)) return {text: "Ready (" + model + ")", tone: "ready"};
   return { text: "Model Missing", tone: "warn" };
 }

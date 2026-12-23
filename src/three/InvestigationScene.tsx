@@ -36,6 +36,7 @@ interface InvestigationSceneProps {
   activeCase: CaseRecord | null;
   viewMode: RoomViewpoint;
   isBoardFlipped?: boolean;
+  panelOpen?: boolean;
   onBoardFlippedChange?: (flipped: boolean) => void;
   onChangeViewpoint: (vp: RoomViewpoint) => void;
   onSelectCase: (caseItem: CaseRecord, nextViewpoint?: RoomViewpoint) => void;
@@ -318,6 +319,7 @@ export function InvestigationScene({
   activeCase,
   viewMode,
   isBoardFlipped: controlledFlipped,
+  panelOpen = false,
   onBoardFlippedChange,
   onChangeViewpoint,
   onSelectCase,
@@ -332,6 +334,9 @@ export function InvestigationScene({
   const [isDraggingItem, setIsDraggingItem] = useState(false);
   const [internalFlipped, setInternalFlipped] = useState(false);
   const isBoardFlipped = controlledFlipped ?? internalFlipped;
+  // Keep camera navigation state separate from the scene behind the glass.
+  const graphOpen = isBoardFlipped && (viewMode === "board" || viewMode === "evidence") && !!activeCase;
+  const sceneView = graphOpen || panelOpen ? "room" : viewMode;
   const setBoardFlipped = (next: boolean) => {
     setInternalFlipped(next);
     onBoardFlippedChange?.(next);
@@ -416,10 +421,10 @@ export function InvestigationScene({
     const next = !isBoardFlipped;
     // Always center on the board when flipping back from Network Graph
     setBoardScrollX(0);
-    setBoardFlipped(next);
     if (viewMode !== "board") {
       onChangeViewpoint("board");
     }
+    setBoardFlipped(next);
   };
 
   const handleCloseExpandedPaper = () => {
@@ -529,7 +534,7 @@ export function InvestigationScene({
 
   return (
     <div
-      className={`room-viewport-root ${isBoardFlipped ? "board-is-flipped" : ""}`}
+      className="room-viewport-root"
       onWheel={handleBoardWheel}
       onPointerDown={handleBoardPointerDown}
       onPointerMove={handleBoardPointerMove}
@@ -552,24 +557,24 @@ export function InvestigationScene({
         <fog attach="fog" args={["#0f1115", 9.0, 24]} />
 
         <CinematicLightingController
-          viewMode={viewMode}
-          boardWidth={viewMode === "room" ? 3.6 : boardWidth}
+          viewMode={sceneView}
+          boardWidth={sceneView === "room" ? 3.6 : boardWidth}
         />
 
         <CameraRig
-          viewMode={viewMode}
+          viewMode={sceneView}
           boardScrollX={boardScrollX}
           boardHalfW={boardHalfW}
           folderFocusPos={folderFocusPos}
-          isBoardFlipped={isBoardFlipped}
+          isBoardFlipped={false}
           focusNodeTarget={focusNodeTarget}
           zoomCommand={zoomCommand}
-          enabled={!isDraggingItem && selectedNode === null}
+          enabled={!graphOpen && !panelOpen && !isDraggingItem && selectedNode === null}
         />
 
         <DeskEnvironment
-          isRoomView={viewMode === "room"}
-          boardWidth={viewMode === "room" ? 3.6 : boardWidth}
+          isRoomView={sceneView === "room"}
+          boardWidth={sceneView === "room" ? 3.6 : boardWidth}
           hideWallBoard={Boolean(graph)}
           onClickTable={() => onChangeViewpoint("table")}
           onClickBoard={() => onChangeViewpoint("board")}
@@ -580,12 +585,12 @@ export function InvestigationScene({
             graph={graph}
             activeCase={activeCase}
             allCases={cases}
-            isRoomView={viewMode === "room"}
-            isBoardActive={viewMode === "board" || viewMode === "evidence"}
-            isFlipped={isBoardFlipped}
-            frameWidth={viewMode === "room" ? 3.6 : boardWidth}
+            isRoomView={sceneView === "room"}
+            isBoardActive={sceneView === "board" || sceneView === "evidence"}
+            isFlipped={false}
+            frameWidth={sceneView === "room" ? 3.6 : boardWidth}
             selectedNodeId={selectedNode?.id ?? null}
-            expandedNodeId={selectedNode?.id ?? null}
+            expandedNodeId={sceneView === "room" ? null : selectedNode?.id ?? null}
             expandedCenterX={boardScrollX}
             selectedEdgeId={selectedEdge?.id ?? null}
             onSelectNode={handleSelectEvidenceNode}
@@ -628,7 +633,7 @@ export function InvestigationScene({
         )}
 
         {/* In Room view, show a single closed Master Folder mesh on the wooden desk */}
-        {viewMode === "room" && activeCase && (
+        {sceneView === "room" && activeCase && (
           <CaseFolder3D
             key={activeCase.id}
             caseItem={activeCase}
@@ -719,9 +724,7 @@ export function InvestigationScene({
         onClose={handleCloseExpandedPaper}
       />
 
-      {isBoardFlipped &&
-        (viewMode === "board" || viewMode === "evidence") &&
-        activeCase && (
+      {graphOpen && activeCase && (
           <NetworkGraphCanvas
             activeCase={activeCase}
             allCases={cases}

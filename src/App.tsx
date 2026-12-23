@@ -82,6 +82,8 @@ interface PendingInternetPermission {
   resolve: (decision: InternetPermissionDecision) => void;
 }
 import "./App.css";
+import "./components/EvidenceLocker.css";
+import "./components/RoomGlass.css";
 
 export function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
@@ -556,15 +558,20 @@ export function App() {
     setThreatFeeds((prev) => prev.filter((f) => f.id !== id));
   };
 
+  const panelOpen = !!activeCase && workspaceMode === "room" &&
+    (activeTab === "timeline" || activeTab === "monitor" || activeTab === "export" ||
+      (activeTab === "network" && showNetworkDetails));
+
   return (
     <div className="kavalan-shell">
       {/* Dynamic 3D Police Investigation Room, Wooden Table & Green Board */}
-      <div className="scene-layer">
+      <div className="scene-layer" data-panel={panelOpen} inert={panelOpen || workspaceMode === "evidence"}>
         <InvestigationScene
+          panelOpen={panelOpen}
           cases={pageCases}
           activeCase={activeCase}
-          viewMode={viewpoint}
-          isBoardFlipped={isBoardFlipped}
+          viewMode={workspaceMode === "evidence" ? "board" : viewpoint}
+          isBoardFlipped={workspaceMode === "evidence" ? false : isBoardFlipped}
           onBoardFlippedChange={(flipped) => {
             setIsBoardFlipped(flipped);
             setActiveTab(flipped ? "network" : "board");
@@ -690,6 +697,7 @@ export function App() {
         className={`full-workspace-shell ws-evidence ${workspaceMode === "evidence" ? "is-open" : "is-hidden"}`}
         aria-label="Evidence and Actions Workspace"
         aria-hidden={workspaceMode !== "evidence"}
+        inert={workspaceMode !== "evidence"}
       >
         <div className="fws-header">
           <button
@@ -716,6 +724,8 @@ export function App() {
         <div className="fws-body fws-body-evidence">
           {activeCase ? (
             <BoardPinboard
+              visible={workspaceMode === "evidence"}
+              demo={mockMode}
               key={activeCase.id + (activeCase.capture.screenshot_sha256 ?? "")}
               caseItem={activeCase}
               matches={matches} offline={offlineMode}
@@ -737,14 +747,10 @@ export function App() {
       </section>
 
       {/* Optional Center Modal for Timeline / Monitoring / Expected Output (and optional Network details) */}
-      {((showNetworkDetails && activeTab === "network") ||
-        activeTab === "timeline" ||
-        activeTab === "monitor" ||
-        activeTab === "export") &&
-        activeCase && (
-          <div className="center-glass-modal wide-modal" role="dialog" aria-modal="false">
+      {panelOpen && activeCase && (
+          <div className="center-glass-modal wide-modal" role="dialog" aria-modal="false" aria-labelledby="workspace-panel-title">
             <div className="modal-head">
-              <h3>
+              <h3 id="workspace-panel-title">
                 {activeTab === "network" &&
                   `Infrastructure Network Graph — ${activeCase.domain}`}
                 {activeTab === "timeline" &&
@@ -757,8 +763,10 @@ export function App() {
               <button
                 type="button"
                 className="modal-close-btn"
+                aria-label="Close panel"
                 onClick={() =>
                   setActiveTab(
+                    isBoardFlipped && activeTab !== "network" ? "network" :
                     viewpoint === "board" || viewpoint === "evidence"
                       ? "board"
                       : "table"

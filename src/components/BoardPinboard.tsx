@@ -1,5 +1,5 @@
 import type { Match } from "../services/relationships";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -46,13 +46,15 @@ import {
   type ScoringWeightsConfig,
   type VerifyCaseOptions,
 } from "../services/kavalanApi";
-import { hasCapture } from "../services/evidence";
+import { captureLabel, hasCapture, riskLabel } from "../services/evidence";
 import InvestigationTools from "./InvestigationTools";
 import { IntelligenceMatches } from "./IntelligenceMatches";
 import { getGradCamPreviewUrl } from "../mocks/mockCases";
 import { CorrelationGraph } from "./CorrelationGraph";
 
 interface BoardPinboardProps {
+  visible: boolean;
+  demo: boolean;
   offline: boolean;
   onRefresh: () => Promise<void>;
   matches: Match[];
@@ -97,7 +99,7 @@ function getSeverityFromWeight(weight: number): "Critical" | "High" | "Medium" {
 }
 
 export function BoardPinboard({
-  matches, onSelectCase,
+  visible, demo, matches, onSelectCase,
   caseItem,
   activeOfficer,
   weightsConfig,
@@ -215,7 +217,7 @@ export function BoardPinboard({
     setFlagDecisions(allFlags);
     setEvidenceViewed(false);
     setLoadedCapture(false);
-    setEvidenceTab("gradcam");
+    setEvidenceTab("capture");
     setCaptureDataUrl(null);
     setQrDataUrl(null);
     setIntegrityResult(null);
@@ -242,7 +244,7 @@ export function BoardPinboard({
     setLastNotice(null);
   }, [caseItem]);
 
-  const gradCamUrl = getGradCamPreviewUrl(caseItem);
+  const gradCamUrl = demo ? getGradCamPreviewUrl(caseItem) : null;
   const realCaptureSrc =
     captureDataUrl ??
     (caseItem.capture.screenshot_path?.startsWith("data:")
@@ -276,9 +278,32 @@ export function BoardPinboard({
   };
 
   const handleSaveVerification = async () => {
-    setSaving(true);
     setStatusMessage(null);
     setStatusIsError(false);
+
+    if (status === "Confirmed" && !(evidenceViewed && loadedCapture)) {
+      setStatusIsError(true);
+      setStatusMessage(
+        "H2 Gate: Please check 'Evidence & SHA-256 verified by officer' (and ensure capture is loaded) before saving Confirmed."
+      );
+      return;
+    }
+    if (status === "Confirmed" && /^(benign|undetermined)/i.test(category)) {
+      setStatusIsError(true);
+      setStatusMessage(
+        "Select a fraud category (not Benign/Undetermined) to Confirm, or choose Reject / Benign instead."
+      );
+      return;
+    }
+    if (category !== caseItem.website_risk.fraud_type && !remarks.trim()) {
+      setStatusIsError(true);
+      setStatusMessage(
+        "H4 Gate: Officer remarks / override rationale are required when overriding the AI category."
+      );
+      return;
+    }
+
+    setSaving(true);
     try {
       const supporting = supportingInput
         .split(";")
@@ -292,7 +317,7 @@ export function BoardPinboard({
         supportingEvidence: supporting,
         confirmedRedFlags: flagDecisions,
       });
-      setStatusMessage(`Officer decision recorded: ${status}`);
+      setStatusMessage(`Officer Verified — decision saved (${status}).`);
       const rows = await listAuditEntries(caseItem.id, 15);
       setAuditEntries(rows);
     } catch (err) {
@@ -394,6 +419,109 @@ export function BoardPinboard({
     })),
   ];
 
+  const greenFlags: Array<{
+    key: string;
+    category: string;
+    label: string;
+    reason: string;
+  }> = [];
+
+  const formatReadableDate = (iso: string | null | undefined): string | null => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(d);
+  };
+
+  if (
+    caseItem.domain_intel.domain_age_days !== null &&
+    caseItem.domain_intel.domain_age_days >= 365
+  ) {
+    const age = caseItem.domain_intel.domain_age_days;
+    const years = Math.floor(age / 365);
+    const createdLabel = formatReadableDate(caseItem.domain_intel.created_at);
+    const registrar = caseItem.domain_intel.registrar;
+    greenFlags.push({
+      key: "gf-domain-age",
+      category: "Domain",
+      label: createdLabel
+        ? `Established Domain · Created ${createdLabel}`
+        : `Established Domain (${age}d old)`,
+      reason: createdLabel
+        ? `Registered on ${createdLabel} (~${years} yr${years === 1 ? "" : "s"} / ${age} days old)${registrar ? ` via ${registrar}` : ""}, reducing throwaway-phishing likelihood.`
+        : `Domain has been registered for ${age} days${registrar ? ` via ${registrar}` : ""}, reducing throwaway-phishing likelihood.`,
+    });
+  }
+
+  if (
+    caseItem.final_url.toLowerCase().startsWith("https://") &&
+    Boolean(caseItem.domain_intel.ssl_issuer)
+  ) {
+    const validToLabel = formatReadableDate(caseItem.domain_intel.ssl_valid_to);
+    greenFlags.push({
+      key: "gf-tls",
+      category: "TLS",
+      label: `Valid HTTPS / TLS (${caseItem.domain_intel.ssl_issuer})`,
+      reason: `Served over HTTPS with an active certificate issued by ${caseItem.domain_intel.ssl_issuer}${validToLabel ? ` (valid until ${validToLabel})` : ""}.`,
+    });
+  }
+
+  if ((caseItem.blacklist_intel?.status ?? caseItem.blacklist_status) === "Not Found") {
+    greenFlags.push({
+      key: "gf-blacklist",
+      category: "Blacklist",
+      label: "Not on Local Blacklists",
+      reason:
+        "Domain and indicators did not match any known local cybercrime or phishing blacklist.",
+    });
+  }
+
+  if (
+    hasCapture(caseItem) &&
+    !caseItem.payment_intel.suspicious_indicator &&
+    !caseItem.payment_intel.anonymous_indicator &&
+    caseItem.payment_intel.upi_ids.length === 0 &&
+    caseItem.payment_intel.payment_red_flags.length === 0
+  ) {
+    greenFlags.push({
+      key: "gf-payment",
+      category: "Payment",
+      label: "No Suspicious Payment Collection",
+      reason:
+        "Passive capture detected no unverified UPI VPAs, crypto/gift-card demands, or suspicious payment forms.",
+    });
+  }
+
+  if (
+    caseItem.domain_intel.resolved_ips.length > 0 &&
+    caseItem.related_domains.length === 0
+  ) {
+    greenFlags.push({
+      key: "gf-infra",
+      category: "Infrastructure",
+      label: "No Correlated Fraud Clusters",
+      reason: `Resolved IP (${caseItem.domain_intel.resolved_ips[0]}) is not linked to any known fraud infrastructure cluster in Kavalan.`,
+    });
+  }
+
+  if (
+    hasCapture(caseItem) &&
+    caseItem.website_risk.risk_level === "Low" &&
+    caseItem.website_risk.red_flag_percentage < 25
+  ) {
+    greenFlags.push({
+      key: "gf-risk",
+      category: "Risk",
+      label: `Low Automated Risk (${caseItem.website_risk.red_flag_percentage}%)`,
+      reason:
+        "Combined ML URL classifier and passive page checks scored below the suspicious threshold (advisory — requires officer verification).",
+    });
+  }
+
   const vaultRows =
     evidenceFiles.length > 0
       ? evidenceFiles
@@ -412,17 +540,83 @@ export function BoardPinboard({
   const flagCount =
     caseItem.website_risk.flag_count ?? combinedFlags.length;
 
+  const items = [
+    { id: "capture", group: "Evidence", title: "Site capture", Icon: ImageIcon, info: captureLabel(caseItem) + (caseItem.capture.http_status ? ` · HTTP ${caseItem.capture.http_status}` : "") },
+    { id: "network", group: "Evidence", title: "Infrastructure", Icon: Link2, info: `${caseItem.related_domains.length} linked domains` },
+    { id: "payment", group: "Evidence", title: "Payment intel", Icon: CreditCard, info: `${caseItem.payment_intel.upi_ids.length} UPI IDs` },
+    { id: "history", group: "Evidence", title: "Blacklist history", Icon: Ban, info: caseItem.blacklist_intel?.status ?? caseItem.blacklist_status },
+    { id: "risk", group: "Analysis", title: "Risk assessment", Icon: ShieldCheck, info: hasCapture(caseItem) ? `${riskLabel(caseItem)} · ${caseItem.website_risk.red_flag_percentage}%` : "Partial analysis" },
+    { id: "flags", group: "Analysis", title: "Flags", Icon: Flag, info: `${combinedFlags.length} red · ${greenFlags.length} green` },
+    { id: "classification", group: "Analysis", title: "Classification", Icon: Cpu, info: caseItem.website_risk.fraud_type || "Undetermined" },
+    { id: "legal", group: "Actions", title: "Verification & notice", Icon: Scale, info: caseItem.verification.status !== "Pending" ? `Officer Verified · ${caseItem.verification.status}` : "Pending" },
+    { id: "config", group: "Actions", title: "Scoring settings", Icon: Settings2, info: activeOfficer?.is_authorised_config ? "Authorised" : "Read-only" },
+  ] as const;
+  type ItemId = typeof items[number]["id"];
+  const [filter, setFilter] = useState("All");
+  const [selected, select] = useState<ItemId>("capture");
+  const detail = useRef<HTMLDivElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
+  const current = items.find(item => item.id === selected)!;
+  const shown = items.filter(item => filter === "All" || item.group === filter);
+
+  useEffect(() => {
+    if (visible) filters.current?.querySelector("button")?.focus({preventScroll: true});
+  }, [visible, caseItem.id]);
+
+  useEffect(() => {
+    if (detail.current) detail.current.scrollTop = 0;
+  }, [selected]);
+
+  function openItem(id: ItemId) {
+    if (!shown.some(item => item.id === id)) setFilter("All");
+    select(id);
+    detail.current?.focus({preventScroll: true});
+    detail.current?.scrollIntoView({block: "nearest"});
+  }
+
   return (
-    <div className="evws2-shell" aria-label="Evidence and Legal Actions Workspace">
-      {/* ================= ROW 1: AI CLASSIFICATION + RISK KPIs ================= */}
-      <div className="evws2-row-top">
-        <section className="evws-card evws2-card">
+    <div className="evws2-shell locker">
+      <div className="locker-index">
+        <div className="locker-heading">
+          <h3>Evidence locker</h3>
+          <span className="mono" aria-live="polite">{shown.length} of {items.length} items</span>
+        </div>
+        <div className="locker-filters" role="group" aria-label="Filter case items" ref={filters}>
+          {["All", "Evidence", "Analysis", "Actions"].map(group => (
+            <button key={group} type="button" aria-pressed={group === filter} onClick={() => {
+              setFilter(group);
+              if (group !== "All" && current.group !== group) select(items.find(item => item.group === group)!.id);
+            }}>{group}</button>
+          ))}
+        </div>
+        <div className="locker-grid" data-filtered={filter !== "All"} role="group" aria-label="Case items">
+          {shown.map(({ id, title, Icon, info, group }) => (
+            <button key={id} type="button" className="locker-note" data-group={group}
+              aria-pressed={selected === id} aria-controls="locker-detail" onClick={() => openItem(id)}>
+              <span className="locker-index-no mono" aria-hidden="true">{String(items.findIndex(item => item.id === id) + 1).padStart(2, "0")}</span>
+              {selected === id && <Check className="locker-check" aria-hidden="true" size={16}/>}
+              {id === "capture" && realCaptureSrc && hasCapture(caseItem)
+                ? <img alt="" className="locker-thumb" src={realCaptureSrc} />
+                : <Icon className="locker-symbol" aria-hidden="true" size={32} strokeWidth={1.65} />}
+              <strong>{title}</strong>
+              <span className="locker-info">{info || "Unavailable"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="locker-inspector">
+        <div className="locker-detail-top">
+          <span aria-live="polite">{current.group} / {current.title}</span>
+          <button type="button" onClick={() => filters.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus()}>Back to items</button>
+        </div>
+        <div className="locker-scroll" id="locker-detail" role="region" tabIndex={-1} ref={detail} aria-label={current.title}>
+        <section hidden={selected !== "classification"} className="evws-card evws2-card">
           <div className="evws-card-head">
             <div className="evws-head-title">
               <Cpu size={16} color="#c5a059" />
               <h4>AI Classification Recommendation</h4>
             </div>
-            <span className="evws-pill-amber">System — Not Verified</span>
+            <span className="evws-pill-amber">System assessment — not verified</span>
           </div>
 
           <div className="evws-ai-body">
@@ -455,8 +649,7 @@ export function BoardPinboard({
             </ul>
           ) : null}
         </section>
-
-        <section className="evws-card evws2-card">
+        <section hidden={selected !== "risk"} className="evws-card evws2-card">
           <div className="evws-card-head">
             <div className="evws-head-title">
               <Flag size={16} color="#a84a3b" />
@@ -495,17 +688,11 @@ export function BoardPinboard({
             </div>
           </div>
         </section>
-      </div>
-
-      {/* ================= ROW 2: 58/42 MAIN CONTENT SPLIT ================= */}
-      <div className="evws2-row-main">
-        {/* LEFT MAIN: Evidence (side-by-side) + Infrastructure Correlation + Blacklist/Payment */}
-        <div className="evws-col">
-          <section className="evws-card evws2-card">
+          <section hidden={selected !== "capture"} className="evws-card evws2-card">
             <div className="evws-card-head">
               <div className="evws-head-title">
                 <ImageIcon size={16} color="#c5a059" />
-                <h4>Evidence</h4>
+                <h4>Site capture &amp; integrity</h4>
               </div>
               <span className="evws-pill-amber">
                 System assessment — not verified
@@ -514,8 +701,9 @@ export function BoardPinboard({
 
             <div className="evws2-evidence-split">
               <div className="evws2-ev-media">
-                <div className="evws-preview-frame">
-                  {activeThumbUrl ? <img
+                {evidenceTab !== "metadata" && (
+                <div className="evws-preview-frame" tabIndex={0} role="region" aria-label="Screenshot preview">
+                  {visible && selected === "capture" && activeThumbUrl ? <img
                     src={activeThumbUrl}
                     alt={`Evidence preview for ${caseItem.domain}`}
                     className="evws-preview-img"
@@ -524,20 +712,19 @@ export function BoardPinboard({
                     onError={() => {setLoadedCapture(false);setEvidenceViewed(false);}}
                   /> : <p>Capture unavailable · partial analysis</p>}
                 </div>
-                <div className="evws-tabs" role="tablist" aria-label="Evidence view tabs">
-                  <button
+                )}
+                <div className="evws-tabs" role="group" aria-label="Evidence view tabs">
+                  {demo && (<button
                     type="button"
-                    role="tab"
-                    aria-selected={evidenceTab === "gradcam"}
+                    aria-pressed={evidenceTab === "gradcam"}
                     className={`evws-tab ${evidenceTab === "gradcam" ? "active" : ""}`}
                     onClick={() => setEvidenceTab("gradcam")}
                   >
-                    Grad-CAM
-                  </button>
+                    Grad-CAM (demo)
+                  </button>)}
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={evidenceTab === "capture"}
+                    aria-pressed={evidenceTab === "capture"}
                     className={`evws-tab ${evidenceTab === "capture" ? "active" : ""}`}
                     onClick={() => setEvidenceTab("capture")}
                   >
@@ -545,8 +732,7 @@ export function BoardPinboard({
                   </button>
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={evidenceTab === "metadata"}
+                    aria-pressed={evidenceTab === "metadata"}
                     className={`evws-tab ${evidenceTab === "metadata" ? "active" : ""}`}
                     onClick={() => setEvidenceTab("metadata")}
                   >
@@ -639,7 +825,7 @@ export function BoardPinboard({
               <div className="evws-vault-footer" style={{ borderTop: "none", paddingTop: 0 }}>
                 <span className="mono evws-vault-sha">
                   <strong>Evidence Vault ({vaultRows.length}):</strong>{" "}
-                  SHA256: {caseItem.capture.screenshot_sha256?.slice(0, 24) ?? "N/A"}...
+                  SHA-256: {caseItem.capture.screenshot_sha256 || "Unavailable"}
                 </span>
                 <div className="evws-vault-btns">
                   <button
@@ -666,6 +852,7 @@ export function BoardPinboard({
                   <button
                     type="button"
                     className="evws-mini-btn"
+                    disabled={!caseItem.capture.screenshot_sha256}
                     onClick={handleCopyHash}
                   >
                     <Copy size={12} />
@@ -700,8 +887,7 @@ export function BoardPinboard({
               )}
             </div>
           </section>
-
-          <section className="evws-card evws2-card">
+          <section hidden={selected !== "network"} className="evws-card evws2-card">
             <div className="evws-card-head">
               <div className="evws-head-title">
                 <Link2 size={16} color="#c5a059" />
@@ -742,9 +928,7 @@ export function BoardPinboard({
               </ul>
             )}
           </section>
-
-          <div className="evws-sub-2up">
-            <section className="evws-card evws2-card">
+            <section hidden={selected !== "history"} className="evws-card evws2-card">
               <div className="evws-card-head compact">
                 <div className="evws-head-title">
                   <Ban size={14} color="#a84a3b" />
@@ -778,8 +962,7 @@ export function BoardPinboard({
                 </li>
               </ul>
             </section>
-
-            <section className="evws-card evws2-card">
+            <section hidden={selected !== "payment"} className="evws-card evws2-card">
               <div className="evws-card-head compact">
                 <div className="evws-head-title">
                   <CreditCard size={14} color="#c5a059" />
@@ -811,38 +994,68 @@ export function BoardPinboard({
                 </li>
               </ul>
             </section>
-          </div>
-        </div>
-
-        {/* RIGHT MAIN: Tagged Red Flag List + Legal Action: Sec 79(3)(b) Notice */}
-        <div className="evws-col">
-          <section className="evws-card evws2-card">
+          <section hidden={selected !== "flags"} className="evws-card evws2-card">
             <div className="evws-card-head">
               <div className="evws-head-title">
-                <Flag size={15} color="#a84a3b" />
-                <h4>Tagged Red Flag List</h4>
+                <Flag size={15} color="#c5a059" />
+                <h4>Flags (Red &amp; Green)</h4>
               </div>
-              <span className="evws-pill-muted">{combinedFlags.length} flags</span>
+              <span className="evws-pill-muted">
+                {combinedFlags.length} red · {greenFlags.length} green
+              </span>
             </div>
-            <ul className="evws-flag-list">
-              {combinedFlags.map((f) => (
-                <li key={f.key} className="evws-flag-row">
-                  <span className={`evws-flag-badge sev-${f.severity.toLowerCase()}`}>
-                    <Flag size={11} />
-                    {f.category} - {f.severity}
-                  </span>
-                  <span className="evws-flag-desc" title={f.reason}>
-                    {f.label}
-                  </span>
-                  <span className={`evws-flag-weight sev-${f.severity.toLowerCase()}`}>
-                    +{f.weight}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
 
-          <section className="evws-card evws2-card evws-card-grow">
+            <div className="evws-flag-section-title is-red">
+              Red Flags ({combinedFlags.length})
+            </div>
+            {!combinedFlags.length ? (
+              <p className="evws-muted">No red flags recorded.</p>
+            ) : (
+              <ul className="evws-flag-list">
+                {combinedFlags.map((f) => (
+                  <li key={f.key} className="evws-flag-row">
+                    <span className={`evws-flag-badge sev-${f.severity.toLowerCase()}`}>
+                      <Flag size={11} />
+                      {f.category} - {f.severity}
+                    </span>
+                    <div className="evws-flag-main">
+                      <span className="evws-flag-desc">{f.label}</span>
+                      {f.reason && <span className="evws-flag-reason">{f.reason}</span>}
+                    </div>
+                    <span className={`evws-flag-weight sev-${f.severity.toLowerCase()}`}>
+                      +{f.weight}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="evws-flag-section-title is-green">
+              Green Flags — Positive Trust Signals ({greenFlags.length})
+            </div>
+            {!greenFlags.length ? (
+              <p className="evws-muted">
+                No positive trust signals verified yet (partial/unverified evidence).
+              </p>
+            ) : (
+              <ul className="evws-flag-list">
+                {greenFlags.map((f) => (
+                  <li key={f.key} className="evws-flag-row">
+                    <span className="evws-flag-badge sev-green">
+                      <CheckCircle2 size={11} />
+                      {f.category} - Green
+                    </span>
+                    <div className="evws-flag-main">
+                      <span className="evws-flag-desc">{f.label}</span>
+                      <span className="evws-flag-reason">{f.reason}</span>
+                    </div>
+                    <span className="evws-flag-weight sev-green">Safe</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section hidden={selected !== "legal"} className="evws-card evws2-card evws-card-grow">
             <div className="evws-card-head">
               <div className="evws-head-title">
                 <Scale size={16} color="#c5a059" />
@@ -869,6 +1082,7 @@ export function BoardPinboard({
                   className={`evws-stamp ${
                     status === value ? "active" : ""
                   } stamp-${value.toLowerCase().replace(/\s+/g, "-")}`}
+                  aria-pressed={status === value}
                   onClick={() => setStatus(value)}
                 >
                   <Icon size={13} />
@@ -1021,6 +1235,7 @@ export function BoardPinboard({
               rows={2}
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
+              aria-label="Officer remarks or override rationale"
               placeholder="Officer remarks / override rationale..."
             />
 
@@ -1205,14 +1420,6 @@ export function BoardPinboard({
               </button>
             </div>
 
-            {statusMessage && (
-              <div
-                className={`evws-toast ${statusIsError ? "err" : "ok"}`}
-                role={statusIsError ? "alert" : "status"}
-              >
-                {statusMessage}
-              </div>
-            )}
             {lastNotice && (
               <div className="evws-toast ok mono">
                 DRAFT READY · DOCX {lastNotice.docx_sha256.slice(0, 12)}… · PDF{" "}
@@ -1220,11 +1427,7 @@ export function BoardPinboard({
               </div>
             )}
           </section>
-        </div>
-      </div>
-
-      {/* ================= ROW 3: FULL-WIDTH CONFIG BAR ================= */}
-      <section className="evws-card evws2-card evws2-config-bar">
+      <section hidden={selected !== "config"} className="evws-card evws2-card evws2-config-bar">
         <div className="evws2-cfg-head">
           <div className="evws-head-title">
             <Settings2 size={15} color="#c5a059" />
@@ -1329,6 +1532,31 @@ export function BoardPinboard({
         {weightError && <div className="evws-toast err">{weightError}</div>}
         {weightSavedMsg && <div className="evws-toast ok">{weightSavedMsg}</div>}
       </section>
+        </div>
+        <div className="locker-footer">
+            {statusMessage && (
+              <div
+                className={`evws-toast ${statusIsError ? "err" : "ok"}`}
+                role={statusIsError ? "alert" : "status"}
+              >
+                {statusMessage}
+              </div>
+            )}
+          <span>
+            Officer review{" "}
+            <strong className={caseItem.verification.status !== "Pending" ? "is-verified" : undefined}>
+              {caseItem.verification.status !== "Pending"
+                ? `Officer Verified (${caseItem.verification.status})`
+                : "Pending"}
+            </strong>
+          </span>
+          {selected === "legal" ? (
+            <button type="button" onClick={() => { setEvidenceTab("capture"); openItem("capture"); }}><Eye size={16}/> Review capture</button>
+          ) : (
+            <button type="button" onClick={() => openItem("legal")}><Scale size={16}/> Verification &amp; notice</button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

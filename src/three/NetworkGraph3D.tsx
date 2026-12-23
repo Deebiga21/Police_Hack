@@ -70,68 +70,9 @@ export function NetworkGraph3D(_props: NetworkGraph3DProps) {
 /*  Full-Viewport Interactive Three.js Network Graph                          */
 /* -------------------------------------------------------------------------- */
 
-function createFeltBoardBackdropTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    // Rich dark green investigation-board gradient with warm spotlight center
-    const grad = ctx.createRadialGradient(w / 2, h / 2, 30, w / 2, h / 2, w * 0.62);
-    grad.addColorStop(0, "#194333");
-    grad.addColorStop(0.45, "#112f23");
-    grad.addColorStop(0.82, "#0b1f17");
-    grad.addColorStop(1, "#07140f");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle felt weave grain
-    for (let i = 0; i < 3200; i++) {
-      const x = (i * 73) % w;
-      const y = (i * 41) % h;
-      ctx.fillStyle =
-        i % 2 === 0 ? "rgba(255,255,255,0.018)" : "rgba(0,0,0,0.08)";
-      ctx.fillRect(x, y, 2, 2);
-    }
-
-    // Crisp tactical coordinate grid
-    ctx.strokeStyle = "rgba(134, 239, 172, 0.065)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= w; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= h; y += 32) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function GraphBackdrop() {
-  const tex = useMemo(() => createFeltBoardBackdropTexture(), []);
-  useEffect(() => () => tex.dispose(), [tex]);
-
   return (
     <group position={[0, 0, -0.7]}>
-      {/* Main dark green investigation felt surface */}
-      <mesh receiveShadow>
-        <planeGeometry args={[120, 80]} />
-        <meshBasicMaterial map={tex} />
-      </mesh>
-
       {/* Subtle orbital distance rings centered behind the investigated case */}
       <mesh position={[0, 0, 0.02]}>
         <ringGeometry args={[6.9, 6.98, 96]} />
@@ -494,7 +435,7 @@ export function NetworkGraphCanvas({
   }, []);
 
   const toggleFullscreen = () => {
-    const el = wrapRef.current;
+    const el = wrapRef.current?.closest<HTMLElement>(".room-viewport-root") ?? wrapRef.current;
     if (!document.fullscreenElement && el?.requestFullscreen) {
       void el.requestFullscreen().catch(() => setIsFullscreen(true));
     } else if (document.fullscreenElement && document.exitFullscreen) {
@@ -716,7 +657,7 @@ export function NetworkGraphCanvas({
     <div
       ref={wrapRef}
       className="ng-fullscreen-root"
-      style={{ paddingTop: `${headerOffsetPx}px` }}
+      style={{ paddingTop: isFullscreen ? 0 : headerOffsetPx }}
       role="region"
       aria-label={`Full-screen interactive network graph for ${activeCase.complaint_id}`}
       onPointerDown={(e) => e.stopPropagation()}
@@ -788,6 +729,7 @@ export function NetworkGraphCanvas({
       {/* Full-viewport interactive Three.js Canvas */}
       <div className="ng-canvas-stage">
         <Canvas
+          gl={{ alpha: true }}
           dpr={[1, 2]}
           camera={{ position: [0, 0, 28], fov: 46, near: 0.1, far: 160 }}
           onPointerMissed={() => {
@@ -795,7 +737,6 @@ export function NetworkGraphCanvas({
             setSelectedEdge(null);
           }}
         >
-          <color attach="background" args={["#07140f"]} />
           <ambientLight intensity={0.9} />
           <pointLight position={[0, 0, 9]} intensity={1.4} color="#a7f3d0" />
 

@@ -1,0 +1,157 @@
+/* Shared controls on the room, board, graph and workspace overlays. */
+.kavalan-shell {
+  --glass-edge: 1px solid rgb(219 236 255 / 27%);
+  --glass-wash: linear-gradient(145deg, rgb(48 65 81 / 68%), rgb(10 20 32 / 76%) 55%, rgb(13 33 38 / 70%));
+  --glass-depth: inset 0 1px 0 #ffffff38, inset 0 -1px 0 #ffffff0d, 0 12px 34px #03091355;
+  --amber-light: #ffdc86;
+}
+.kavalan-shell :is(.investigation-nav-bar, .workspace-floating-dock, .top-glass-bar,
+  .ng-controls, .ng-legend, .ng-detail-panel, .ng-topbar, .board-horizontal-nav) {
+  background: var(--glass-wash);
+  border: var(--glass-edge);
+  backdrop-filter: blur(18px) saturate(148%);
+  box-shadow: var(--glass-depth);
+}
+.kavalan-shell :is(.investigation-nav-bar, .ng-controls) {
+  padding: 7px 9px;
+  border-radius: 16px;
+  max-width: calc(100vw - 24px);
+  width: max-content;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.kavalan-shell :is(.inav-icon-btn, .inav-btn, .ng-ctrl-btn, .ng-btn, .ng-filter-chip,
+  .bhn-arrow, .bhn-center-btn, .view-pill-btn, .wfd-btn, .modal-close-btn) {
+  background: linear-gradient(150deg, #ffffff20, #ffffff04 65%, #ffffff12), #101b2c85;
+  border: 1px solid #d8edff38;
+  box-shadow: inset 0 1px 0 #ffffff21, 0 2px 4px #0002;
+  color: #edf5ff;
+  border-radius: 9px;
+  transition: background-color 140ms ease, box-shadow 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.kavalan-shell .wfd-btn { border-radius: 22px; }
+.kavalan-shell :is(.inav-icon-btn, .ng-ctrl-btn, .modal-close-btn) {
+  min-width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.kavalan-shell .inav-icon-btn svg { width: 17px; height: 17px; }
+.kavalan-shell .inav-btn { min-height: 34px; white-space: nowrap; }
+.kavalan-shell .inav-zoom-readout { color: #d6e5f7; }
+.kavalan-shell :is(.inav-btn,.view-pill-btn,.ng-filter-chip).active {
+  background: linear-gradient(#85591b99,#583209aa);
+  color: var(--amber-light);
+  border-color: #ffbd42;
+}
+.kavalan-shell .ng-fullscreen-root {
+  background: linear-gradient(145deg, #071a26a6, #06192280 54%, #081926ac);
+  backdrop-filter: blur(7px) saturate(120%);
+}
+.kavalan-shell .ng-topbar { margin: 4px 14px 0; border-radius: 14px; }
+.kavalan-shell .ng-detail-panel { background-color: #0c172ca1; }
+.kavalan-shell .ng-legend { max-width: min(470px, 42vw); }
+.kavalan-shell .ng-legend-toggle { background-color: #101c2980; }
+.room-viewport-root:fullscreen .ng-topbar { margin-top: 12px; }
+.room-viewport-root:fullscreen :is(.ng-controls,.ng-legend) { bottom: 16px; }
+
+/* The header can wrap. Lay out the open panel below its actual height. */
+.kavalan-shell:has(> .wide-modal) {
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr);
+  padding: 10px 12px 76px;
+  row-gap: 14px;
+}
+.kavalan-shell:has(> .wide-modal) > .top-glass-bar {
+  position: relative;
+  inset: auto;
+  display: flex;
+}
+.scene-layer[data-panel=true] .room-viewport-root > :not(:first-child) { visibility: hidden; }
+.kavalan-shell .center-glass-modal.wide-modal {
+  position: relative;
+  inset: auto;
+  place-self: center;
+  max-height: 100%;
+  width: min(100%, 1040px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(130deg, #1a3040bf, #091827aa 60%, #142f33b8);
+  border: var(--glass-edge);
+  border-radius: 22px;
+  backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--glass-depth), 0 22px 74px #02060966;
+  overflow-wrap: anywhere;
+}
+.wide-modal .modal-head { padding: 16px 22px; gap: 14px; background: #0b172655; }
+.wide-modal .modal-head h3 { font-size: clamp(16px,1.35vw,21px); line-height: 1.3; }
+.wide-modal .modal-body { padding: 20px 22px; overflow: auto; scrollbar-color: #98abbd #ffffff0a; }
+.wide-modal .modal-body > * { flex-shrink: 0; }
+.wide-modal :is(.timeline-list li,.monitor-url-row,.monitor-lists-grid > div,.modal-sub-grid > div) {
+  background: linear-gradient(115deg,#ffffff0f,#ffffff04),#0a182998;
+  border: 1px solid #e2f3ff2e;
+  border-radius: 12px;
+  padding: 12px 16px;
+  min-width: 0;
+}
+.wide-modal .timeline-list li { grid-template-columns: minmax(155px, 26%) minmax(0, 1fr); border-left: 3px solid #f3ba50; }
+.wide-modal .tl-time { color: var(--amber-light); font-size: 13px; }
+.wide-modal :is(.timeline-list p,.export-desc,.monitor-controls-row,.monitor-url-row,.monitor-lists-grid p,.monitor-lists-grid h5) {
+  color: #e3edf8;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.wide-modal .monitor-url-picker { max-height: 24vh; gap: 6px; }
+.wide-modal .monitor-url-row { padding: 8px 12px; flex-wrap: wrap; }
+.wide-modal .monitor-url-row label { min-width: 0; }
+.wide-modal .monitor-lists-grid > div { padding: 10px 14px; }
+.wide-modal .monitor-lists-grid h5 { margin: 0 0 8px; color: var(--amber-light); }
+.wide-modal .expected-output-table-wrap { max-height: 42vh; }
+@media (max-width: 860px) {
+  .wide-modal :is(.timeline-list li,.monitor-lists-grid,.modal-sub-grid) { grid-template-columns: minmax(0,1fr); }
+  .wide-modal :is(.modal-head,.modal-body) { padding: 12px; }
+  .kavalan-shell .ng-controls { bottom: 66px; }
+  .kavalan-shell .ng-legend { bottom: 124px; max-width: calc(100% - 28px); }
+  .kavalan-shell .workspace-floating-dock { max-width: calc(100vw - 24px); width: max-content; overflow-x: auto; }
+}
+
+/* Keep semantic colors, selected states and disabled controls distinct. */
+:is(button, [role="button"]):not(:disabled, [aria-disabled="true"]):focus-visible {
+  outline: 3px solid #ffcf62;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  :is(button, [role="button"]):not(:disabled, [aria-disabled="true"]):hover {
+    outline: 2px solid #ffcc63;
+    outline-offset: -2px;
+    box-shadow: inset 0 0 18px #ffc45024, 0 0 12px #ffbe474f;
+  }
+  .kavalan-shell :is(.inav-icon-btn, .inav-btn, .ng-ctrl-btn, .ng-btn, .ng-filter-chip,
+    .bhn-arrow, .bhn-center-btn, .view-pill-btn, .wfd-btn, .modal-close-btn):enabled:is(:hover,:focus-visible) {
+    background: linear-gradient(150deg,#b97c2a99,#5a350fa8);
+    color: #fff0bb;
+    border-color: #ffd477;
+    box-shadow: inset 0 1px 0 #fff7, inset 0 0 14px #ffbe442b, 0 0 14px #ffbd4959;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kavalan-shell :is(button,[role="button"]) { transition: none; }
+}
+.kavalan-shell:has(> .wide-modal) { grid-template-columns: minmax(0,1fr); }
+.kavalan-shell .top-bar-nav { max-width: 100%; overflow-x: auto; scrollbar-width: thin; padding: 3px; }
+.kavalan-shell .top-active-pills { min-width: 0; max-width: 100%; }
+.kavalan-shell .active-case-pill { min-width: 0; }
+.kavalan-shell .wide-modal .export-btn-row { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .kavalan-shell .top-glass-bar { min-width: 0; padding: 6px 9px; }
+  .kavalan-shell .top-bar-left { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .kavalan-shell .top-bar-left > * { flex-shrink: 0; }
+  .kavalan-shell .ng-topbar { max-height: 24vh; overflow: auto; flex-shrink: 0; }
+  .kavalan-shell .ng-filters { flex-wrap: nowrap; overflow-x: auto; }
+  .kavalan-shell :is(.ng-ctrl-btn,.ng-filter-chip,.wfd-btn) { flex-shrink: 0; white-space: nowrap; }
+  .kavalan-shell .ng-legend { max-height: 22vh; overflow: auto; }
+  .wide-modal :is(.btn-export-lg,.monitor-controls-row button) { max-width: 100%; white-space: normal; }
+}

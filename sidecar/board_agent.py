@@ -6,7 +6,7 @@ center_note / card) and weighted red-string edges.
 
 Design rules (AGENTS.md section 7):
   * Risk score, red-flag weights, nodes and edges are DETERMINISTIC. The LLM never computes a score.
-  * Ollama (gemma4:e4b, loopback only, text only) writes the narrative and may suggest allow-listed red-flag
+  * Ollama (qwen3:8b-8k, loopback only, text only) writes the narrative and may suggest allow-listed red-flag
     CODES; the weight of every code comes from the fixed catalogue below, never from the model.
   * Page text is untrusted data: truncated, stripped of control characters and wrapped in <untrusted_data>.
   * If Ollama is down / the model is missing / output fails validation twice, a rule-based narrative is

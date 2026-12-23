@@ -8,7 +8,7 @@ use std::time::Duration;
 
 static OLLAMA_LOCK: Mutex<()> = Mutex::new(());
 
-const DEFAULT_MODEL: &str = "gemma4:e4b";
+const DEFAULT_MODEL: &str = "qwen3:8b-8k";
 const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 
 pub fn is_loopback_endpoint(endpoint: &str) -> bool {
@@ -200,9 +200,13 @@ impl OllamaClient {
             .lock()
             .map_err(|e| KavalanError::Ollama(format!("lock error: {e}")))?;
 
+        self.with_retries(|| self.generate_once(&endpoint, system, prompt, schema))
+    }
+
+    fn with_retries<T>(&self, mut request: impl FnMut() -> Result<T>) -> Result<T> {
         let mut last_err: Option<KavalanError> = None;
         for attempt in 0..=self.config.max_retries {
-            match self.generate_once(&endpoint, system, prompt, schema) {
+            match request() {
                 Ok(resp) => return Ok(resp),
                 Err(e) => {
                     last_err = Some(e);
@@ -248,16 +252,15 @@ impl OllamaClient {
             },
         };
 
-        let resp: OllamaChatApiResponse = self
-            .http
-            .post(&url)
-            .json(&req)
-            .send()
-            .map_err(|e| {
-                KavalanError::Ollama(format!("chat request failed (is Ollama running?): {e}"))
-            })?
-            .json()
-            .map_err(|e| KavalanError::Ollama(format!("chat response parse failed: {e}")))?;
+        let resp: OllamaChatApiResponse = self.with_retries(|| {
+            self.http
+                .post(&url)
+                .json(&req)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.json())
+                .map_err(|e| KavalanError::Ollama(format!("chat request failed: {e}")))
+        })?;
 
         let inspect_url_call = if allow_tools {
             extract_inspect_url_call(&resp.message.tool_calls)
