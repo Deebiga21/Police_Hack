@@ -1,0 +1,946 @@
+/* ==========================================================================
+ * KAVALAN — Investigator Chat Illuminated Evidence Board Background
+ * Local system fonts only (offline/air-gapped per AGENTS.md).
+ * ========================================================================== */
+
+.fws-body-notepad {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: #0d1d17;
+  font-family: "IBM Plex Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+.neb-mono {
+  font-family: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+/* ---------- Full-bleed Evidence Board Viewport ---------- */
+.neb-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  background-color: #10241c;
+  background-image:
+    radial-gradient(ellipse 100% 80% at 50% 45%, #1d3c2f 0%, #12261e 58%, #0a1611 100%);
+  user-select: none;
+}
+
+.neb-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+/* Soft even wash guaranteeing left, center, and right are all legible */
+.neb-room-wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse 42% 85% at 18% 12%, rgba(255, 240, 200, 0.22) 0%, rgba(240, 205, 130, 0.08) 48%, transparent 80%),
+    radial-gradient(ellipse 46% 90% at 50% 10%, rgba(255, 244, 212, 0.26) 0%, rgba(240, 205, 130, 0.09) 52%, transparent 82%),
+    radial-gradient(ellipse 42% 85% at 82% 12%, rgba(255, 240, 200, 0.22) 0%, rgba(240, 205, 130, 0.08) 48%, transparent 80%);
+}
+
+/* ---------- Three Overhead Investigation Lamp Fixtures ---------- */
+.neb-lamp-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.neb-lamp-fixture {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.neb-lamp-left {
+  left: 18%;
+}
+
+.neb-lamp-center {
+  left: 50%;
+}
+
+.neb-lamp-right {
+  left: 82%;
+}
+
+.neb-lamp-cord {
+  width: 2px;
+  height: 10px;
+  background: #171d1b;
+}
+
+.neb-lamp-shade {
+  position: relative;
+  width: 112px;
+  height: 18px;
+  background: linear-gradient(180deg, #1b2421 0%, #2c3834 62%, #181f1c 100%);
+  border: 1px solid rgba(197, 160, 89, 0.35);
+  border-radius: 50% 50% 6px 6px / 100% 100% 4px 4px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+
+.neb-lamp-bulb {
+  width: 78px;
+  height: 5px;
+  margin-top: -1px;
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(90deg, #e7c982 0%, #fff6da 50%, #e7c982 100%);
+  box-shadow:
+    0 2px 10px rgba(255, 232, 175, 0.65),
+    0 6px 26px rgba(242, 206, 130, 0.32);
+}
+
+.neb-lamp-beam {
+  position: absolute;
+  top: 26px;
+  width: 540px;
+  height: 620px;
+  clip-path: polygon(41% 0%, 59% 0%, 100% 100%, 0% 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 240, 198, 0.14) 0%,
+    rgba(245, 214, 148, 0.06) 44%,
+    rgba(245, 214, 148, 0.015) 78%,
+    transparent 100%
+  );
+}
+
+/* ---------- Centered Pannable & Zoomable Board Canvas ---------- */
+.neb-stage-anchor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+.neb-board-canvas {
+  position: relative;
+  flex-shrink: 0;
+  transform-origin: center center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.neb-board-canvas.is-dragging {
+  transition: none;
+}
+
+/* Tactile dark forest-green forensic felt/cork surface + matte wood border */
+.neb-board-felt {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background-color: #163026;
+  background-image:
+    /* subtle forensic graph grid */
+    linear-gradient(rgba(197, 160, 89, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(197, 160, 89, 0.06) 1px, transparent 1px),
+    /* subtle woven felt grain */
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.014) 0px,
+      rgba(255, 255, 255, 0.014) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    radial-gradient(ellipse 90% 80% at 50% 48%, rgba(40, 84, 65, 0.55) 0%, rgba(16, 38, 29, 0.85) 100%);
+  background-size: 64px 64px, 64px 64px, 12px 12px, 100% 100%;
+  border: 10px solid #231e19;
+  box-shadow:
+    inset 0 0 0 1px rgba(197, 160, 89, 0.24),
+    inset 0 0 70px rgba(0, 0, 0, 0.38),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+/* Section header tabs pinned along top edge of the board */
+.neb-section-label {
+  position: absolute;
+  top: 26px;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 4px 12px;
+  border-radius: 3px;
+  background: rgba(14, 28, 22, 0.9);
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  color: #e6d6b0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- SVG Evidence Connecting Threads ---------- */
+.neb-threads-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.neb-thread-path {
+  opacity: 0.82;
+  transition: opacity 200ms ease, stroke-width 200ms ease;
+}
+
+.neb-thread-path.is-highlighted {
+  opacity: 1;
+  filter: drop-shadow(0 0 4px rgba(245, 212, 130, 0.55));
+}
+
+.neb-thread-path.is-dimmed {
+  opacity: 0.22;
+}
+
+/* ---------- Physical Evidence Paper Cards ---------- */
+.neb-paper-card {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 13px 11px;
+  text-align: left;
+  border: 1px solid rgba(60, 48, 32, 0.28);
+  border-radius: 2px;
+  color: #1f2421;
+  cursor: pointer;
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.42),
+    0 1px 3px rgba(0, 0, 0, 0.25);
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 210ms ease,
+    filter 210ms ease,
+    opacity 210ms ease;
+}
+
+.paper-offwhite {
+  background: linear-gradient(165deg, #f3efe3 0%, #e7e0ce 100%);
+}
+
+.paper-aged {
+  background: linear-gradient(165deg, #f0e7d3 0%, #e2d5b8 100%);
+}
+
+.paper-manila {
+  background: linear-gradient(165deg, #f2e8c9 0%, #e4d4a8 100%);
+}
+
+.paper-photo {
+  background: linear-gradient(165deg, #f7f4ec 0%, #ebe5d8 100%);
+}
+
+.paper-cream {
+  background: linear-gradient(165deg, #f4f1e8 0%, #e8e2d3 100%);
+}
+
+.paper-buff {
+  background: linear-gradient(165deg, #efe6d5 0%, #e0d3bc 100%);
+}
+
+.paper-ledger {
+  background: linear-gradient(165deg, #eceee7 0%, #dce0d5 100%);
+}
+
+.neb-paper-card.is-dimmed {
+  opacity: 0.68;
+  filter: brightness(0.86);
+}
+
+.neb-paper-card.is-hovered,
+.neb-paper-card.is-selected {
+  z-index: 8;
+  opacity: 1;
+  filter: brightness(1.06);
+  border-color: rgba(197, 160, 89, 0.85);
+  box-shadow:
+    0 0 0 1px rgba(242, 206, 128, 0.5),
+    0 0 24px rgba(248, 219, 148, 0.38),
+    0 14px 30px rgba(0, 0, 0, 0.55);
+}
+
+/* Physical Pushpin */
+.neb-pushpin {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  box-shadow:
+    inset -2px -2px 3px rgba(0, 0, 0, 0.35),
+    0 2px 4px rgba(0, 0, 0, 0.55);
+  transition: box-shadow 200ms ease, transform 200ms ease;
+}
+
+.pin-red {
+  background: radial-gradient(circle at 35% 35%, #d6685e 0%, #9c332b 72%, #6d1f19 100%);
+}
+
+.pin-gold {
+  background: radial-gradient(circle at 35% 35%, #f0d28d 0%, #bf923f 72%, #856122 100%);
+}
+
+.pin-silver {
+  background: radial-gradient(circle at 35% 35%, #dce2e6 0%, #8f9aa1 72%, #596369 100%);
+}
+
+.neb-pushpin.is-lit {
+  transform: translateX(-50%) scale(1.18);
+  box-shadow:
+    0 0 10px rgba(255, 228, 160, 0.85),
+    0 2px 5px rgba(0, 0, 0, 0.6);
+}
+
+.neb-paper-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid rgba(50, 44, 34, 0.18);
+  padding-bottom: 4px;
+}
+
+.neb-paper-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #21362d;
+}
+
+.neb-paper-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: #233c31;
+  color: #f3e4be;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.neb-paper-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: #161b18;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.neb-paper-photo-wrap {
+  width: 100%;
+  height: 92px;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid rgba(30, 30, 30, 0.25);
+  background: #141917;
+}
+
+.neb-paper-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.neb-paper-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.neb-paper-field {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #2f3532;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.neb-field-label {
+  font-weight: 600;
+  color: #1b2822;
+  margin-right: 4px;
+}
+
+.neb-field-value {
+  color: #39403c;
+  word-break: break-word;
+}
+
+.neb-paper-foot {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(50, 44, 34, 0.2);
+  font-size: 9.5px;
+  color: #5b5a52;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Empty State ---------- */
+.neb-empty-board {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.neb-empty-paper {
+  position: relative;
+  width: 340px;
+  padding: 28px 24px 22px;
+  background: linear-gradient(165deg, #f2ecdc 0%, #e4dac1 100%);
+  color: #1f2421;
+  border: 1px solid rgba(60, 48, 32, 0.3);
+  border-radius: 3px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+
+.neb-empty-paper h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.neb-empty-paper p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #3f4642;
+}
+
+/* ---------- Compact Board Zoom & Pan Controls (bottom-left) ---------- */
+.neb-controls {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(11, 24, 19, 0.86);
+  border: 1px solid rgba(197, 160, 89, 0.35);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.neb-ctrl-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #e6ebe8;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.neb-ctrl-btn:hover {
+  background: rgba(197, 160, 89, 0.18);
+  border-color: rgba(197, 160, 89, 0.45);
+  color: #fff6dc;
+}
+
+.neb-ctrl-zoom {
+  min-width: 42px;
+  text-align: center;
+  font-size: 11px;
+  color: #e6d6b0;
+}
+
+.neb-ctrl-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: rgba(197, 160, 89, 0.28);
+}
+
+/* ---------- Evidence Detail Drawer (click on paper) ---------- */
+.neb-detail-drawer {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: 340px;
+  max-width: calc(100% - 32px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  background: rgba(11, 23, 18, 0.94);
+  border: 1px solid rgba(197, 160, 89, 0.48);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+  color: #e6ebe8;
+  overflow: hidden;
+  cursor: default;
+}
+
+.neb-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid rgba(197, 160, 89, 0.28);
+  background: rgba(16, 36, 28, 0.9);
+}
+
+.neb-detail-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #d6b672;
+  margin-bottom: 4px;
+}
+
+.neb-detail-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: #f4f6f4;
+}
+
+.neb-detail-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #b7c6be;
+  word-break: break-word;
+}
+
+.neb-detail-close {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #dbe4de;
+  cursor: pointer;
+}
+
+.neb-detail-close:hover {
+  background: rgba(197, 160, 89, 0.2);
+  border-color: rgba(197, 160, 89, 0.55);
+}
+
+.neb-detail-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.neb-detail-badge {
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 3px;
+  background: rgba(197, 160, 89, 0.18);
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  color: #f2dfb0;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.neb-detail-photo-wrap {
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(197, 160, 89, 0.35);
+  background: #0c1411;
+}
+
+.neb-detail-photo {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 190px;
+  object-fit: cover;
+}
+
+.neb-detail-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #dce4de;
+}
+
+.neb-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.neb-detail-sec-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c5a059;
+  border-bottom: 1px solid rgba(197, 160, 89, 0.22);
+  padding-bottom: 4px;
+}
+
+.neb-detail-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.neb-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.neb-detail-row dt {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #9cb2a6;
+}
+
+.neb-detail-row dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #edf2ee;
+  word-break: break-word;
+}
+
+.neb-detail-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.neb-detail-link-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #edf2ee;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.neb-detail-link-btn:hover {
+  background: rgba(197, 160, 89, 0.16);
+  border-color: rgba(197, 160, 89, 0.45);
+}
+
+.neb-thread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.neb-detail-link-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+
+.neb-detail-link-main span {
+  font-size: 10.5px;
+  color: #a9bfb3;
+}
+
+.neb-detail-source {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  color: #9cb2a6;
+}
+
+/* ==========================================================================
+ * Foreground Translucent Glass Chat Overlay (preserves all NotepadHud logic)
+ * Outer layer lets pointer events reach visible evidence board papers.
+ * ========================================================================== */
+.neb-chat-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px 24px 24px;
+  pointer-events: none;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-hud {
+  pointer-events: auto;
+  position: relative;
+  flex: 0 0 auto;
+  width: min(580px, calc(100% - 64px));
+  max-width: 580px;
+  height: min(580px, calc(100% - 12px));
+  max-height: calc(100% - 12px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 19, 15, 0.56);
+  border: 1px solid rgba(197, 160, 89, 0.48);
+  border-radius: 10px;
+  backdrop-filter: blur(8px) saturate(110%);
+  -webkit-backdrop-filter: blur(8px) saturate(110%);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 240, 200, 0.14);
+  overflow: hidden;
+  transition: height 200ms ease, max-height 200ms ease;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-hud.collapsed {
+  height: auto;
+  max-height: none;
+  align-self: flex-end;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-binding {
+  flex-shrink: 0;
+  padding: 11px 16px;
+  background: rgba(11, 26, 20, 0.84);
+  border-bottom: 1px solid rgba(197, 160, 89, 0.36);
+  color: #f4f6f4;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-sheet {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  background: rgba(9, 21, 16, 0.36);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 29px,
+    rgba(230, 235, 232, 0.05) 30px
+  );
+  color: #f2f5f3;
+  overflow: hidden;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-margin-line {
+  left: 44px;
+  width: 1px;
+  background: rgba(197, 160, 89, 0.28);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-messages {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  padding: 15px 18px 16px 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #f2f5f3;
+  background: transparent;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-line {
+  max-width: none;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  color: #f7f9f8;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-line.line-agent {
+  background: rgba(9, 22, 17, 0.78);
+  border: 1px solid rgba(197, 160, 89, 0.24);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-line.line-officer {
+  background: rgba(28, 46, 37, 0.84);
+  border: 1px solid rgba(230, 214, 176, 0.28);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .line-prefix {
+  font-family: "IBM Plex Mono", Consolas, monospace;
+  font-size: 11.5px;
+  min-width: 24px;
+  font-weight: 700;
+  padding-top: 2px;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .line-agent .line-prefix {
+  color: #7ee0a8;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .line-officer .line-prefix {
+  color: #f0cf82;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-capture-meta {
+  background: rgba(8, 19, 14, 0.84);
+  border: 1px solid rgba(197, 160, 89, 0.3);
+  color: #e2eae5;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-chips {
+  flex-shrink: 0;
+  padding: 8px 16px 8px 54px;
+  gap: 6px;
+  border-top: 1px solid rgba(197, 160, 89, 0.22);
+  background: rgba(8, 20, 15, 0.76);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-chip {
+  font-size: 11.5px;
+  padding: 5px 11px;
+  border: 1px solid rgba(197, 160, 89, 0.42);
+  background: rgba(19, 44, 34, 0.88);
+  color: #f7ebcb;
+  border-radius: 999px;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-chip:hover:not(:disabled) {
+  background: rgba(197, 160, 89, 0.26);
+  border-color: #e2be6f;
+  color: #ffffff;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  padding: 10px 16px 13px 54px;
+  border-top: 1px solid rgba(197, 160, 89, 0.26);
+  background: rgba(7, 17, 13, 0.86);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: 120px;
+  resize: vertical;
+  border: 1px solid rgba(197, 160, 89, 0.36);
+  border-radius: 7px;
+  padding: 9px 13px;
+  font-family: "IBM Plex Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  background: rgba(11, 27, 21, 0.9);
+  color: #f4f7f5;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form textarea::placeholder {
+  color: #9bb0a5;
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form textarea:focus {
+  outline: none;
+  border-color: #d6b36a;
+  box-shadow: 0 0 0 2px rgba(197, 160, 89, 0.22);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form button {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 7px;
+  background: #1b5c3e;
+  color: #f4fbf7;
+  border: 1px solid rgba(197, 160, 89, 0.42);
+}
+
+.ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-form button:hover:not(:disabled) {
+  background: #23744f;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 960px) {
+  .neb-chat-overlay {
+    padding: 46px 14px 58px;
+  }
+
+  .ws-notepad .fws-body-notepad .neb-chat-overlay .notepad-hud {
+    width: 100%;
+    max-width: none;
+    height: min(540px, 100%);
+  }
+
+  .neb-lamp-beam {
+    width: 320px;
+  }
+
+  .neb-detail-drawer {
+    width: calc(100% - 32px);
+    max-width: 380px;
+  }
+}
