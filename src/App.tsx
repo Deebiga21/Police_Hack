@@ -1,3 +1,4 @@
+import { relatedCases, graphLinks, searchCases } from "./services/relationships";
 import { captureLabel, hasCapture } from "./services/evidence";
 import { useEffect, useMemo, useState } from "react";
 import { Download, ShieldAlert, Wifi, WifiOff, X } from "lucide-react";
@@ -47,6 +48,8 @@ import "./App.css";
 
 export function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("All");
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [viewpoint, setViewpoint] = useState<RoomViewpoint>("room");
@@ -92,14 +95,24 @@ export function App() {
   }, []);
 
   const filteredCases = useMemo(() => {
-    if (riskFilter === "All") return cases;
-    return cases.filter((c) => c.website_risk.risk_level === riskFilter && (riskFilter !== "Low" || hasCapture(c)));
-  }, [cases, riskFilter]);
+    const results = searchCases(cases, query);
+    if (riskFilter === "All") return results;
+    if (riskFilter === "Partial") return results.filter(c => !hasCapture(c));
+    return results.filter(c => c.website_risk.risk_level === riskFilter && (riskFilter !== "Low" || hasCapture(c)));
+  }, [cases, riskFilter, query]);
+  const pageCount = Math.max(1, Math.ceil(filteredCases.length / 25));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageCases = useMemo(() => filteredCases.slice(currentPage * 25, currentPage * 25 + 25),
+    [filteredCases, currentPage]);
 
-  const activeCase = useMemo(
-    () => cases.find((c) => c.id === activeCaseId) ?? cases[0] ?? null,
+  const selected = useMemo(
+    () => cases.find(c => c.id === activeCaseId) ?? cases[0] ?? null,
     [cases, activeCaseId]
   );
+  const matches = useMemo(() => selected ? relatedCases(selected, cases) : [], [selected, cases]);
+  const activeCase = useMemo(() => selected ? {
+    ...selected, related_domains: graphLinks(selected, matches),
+  } : null, [selected, matches]);
 
   const handleSelectCase = (
     caseItem: CaseRecord,
@@ -157,6 +170,7 @@ export function App() {
     const created = await analyzeSingleUrl(url, undefined, allowOnlineOnce);
     const refreshed = await listCases();
     setCases(refreshed.length > 0 ? refreshed : [created, ...cases]);
+    setQuery(""); setPage(0); setRiskFilter("All");
     setActiveCaseId(created.id);
     setViewpoint("board");
     setActiveTab("board");
@@ -177,8 +191,12 @@ export function App() {
     const updated = fileBytes
       ? await ingestNcrpUpload(filePathOrName, fileBytes, allowOnlineOnce)
       : await ingestNcrpFile(filePathOrName, allowOnlineOnce);
-    setCases(await listCases());
+    const all = await listCases();
+    setCases(all);
     if (updated.length > 0) {
+      setQuery("");
+      setRiskFilter("All");
+      setPage(Math.floor(Math.max(0, all.findIndex(c => c.id === updated[0].id)) / 25));
       setActiveCaseId(updated[0].id);
     }
     setMockMode(isUsingMockBackend());
@@ -205,12 +223,12 @@ export function App() {
     action: RecommendedAction,
     hitl?: VerifyCaseHitlOptions
   ) => {
-    const updated = await verifyCase(caseId, status, category, remarks, action, hitl);
-    setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    await verifyCase(caseId, status, category, remarks, action, hitl);
+    setCases(await listCases());
   };
 
   const handleUpdateWeights = async (
-    weights: Record<RedFlagCategory, number>
+    weights: Record<RedFlagCategory, number>, thresholds: number[]
   ) => {
     if (isUsingMockBackend()) {
       await updateScoringWeights(JSON.stringify(weights));
@@ -218,6 +236,7 @@ export function App() {
       return;
     }
     await updateScoringWeights(JSON.stringify({
+      thresholds,
       weight_domain_age: weights.Domain,
       weight_content_red_flags: weights.Content,
       weight_payment_gateway: weights.Payment,
@@ -247,7 +266,7 @@ export function App() {
       {/* Dynamic 3D Police Investigation Room, Wooden Table & Green Board */}
       <div className="scene-layer">
         <InvestigationScene
-          cases={filteredCases}
+          cases={pageCases}
           activeCase={activeCase}
           viewMode={viewpoint}
           onChangeViewpoint={handleChangeViewpoint}
@@ -279,10 +298,16 @@ export function App() {
 
       {/* Left Dock: Case Ingestion & Queue */}
       <TableEdgeControls
-        cases={filteredCases}
+        cases={pageCases}
         activeCaseId={activeCase?.id ?? null}
         activeFilter={riskFilter}
-        onFilterChange={setRiskFilter}
+        query={query}
+        onQuery={value => { setQuery(value); setPage(0); }}
+        total={filteredCases.length}
+        page={currentPage}
+        pageCount={pageCount}
+        onPage={setPage}
+        onFilterChange={value => { setRiskFilter(value); setPage(0); }}
         onSelectCase={handleSelectCase}
         onIngestFile={handleIngest}
         onAnalyzeUrl={handleAnalyzeUrl}
@@ -291,8 +316,17 @@ export function App() {
       {/* Right Dock: Evidence Gallery, Correlation Graph & Legal Action */}
       {activeCase && (
         <BoardPinboard
+          offline={offlineMode}
+          onRefresh={async () => setCases(await listCases())}
           key={activeCase.id + (activeCase.capture.screenshot_sha256 ?? "")}
           caseItem={activeCase}
+          matches={matches}
+          onSelectCase={record => {
+            setQuery("");
+            setRiskFilter("All");
+            setPage(Math.floor(cases.indexOf(record) / 25));
+            handleSelectCase(record);
+          }}
           onVerifyCase={handleVerifyCase}
           onUpdateWeights={handleUpdateWeights}
           onGenerateNotice={(id, fmt, officerRank) => generateNotice(id, fmt, officerRank)}
@@ -331,6 +365,7 @@ export function App() {
             {activeTab === "network" && (
               <div className="modal-body">
                 <CorrelationGraph
+                  key={activeCase.id}
                   rootDomain={activeCase.domain}
                   relatedDomains={activeCase.related_domains}
                 />

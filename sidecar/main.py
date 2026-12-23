@@ -21,7 +21,7 @@ import exporter
 import notice_gen
 import tls_probe
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 _FALLBACK_RUNTIME_TOKEN = secrets.token_hex(32)
 
 app = FastAPI(title="Kavalan Sidecar", version=CONTRACT_VERSION)
@@ -114,7 +114,7 @@ def _check_template_loaded() -> bool:
 
 
 def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
-    outcome = rec.get("outcome") or "Success"
+    outcome = rec.get("outcome") or "Capture unavailable"
     valid_statuses = {
         "Success",
         "Login Required",
@@ -131,7 +131,7 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
     gateway_domain = pay.get("gateway_domain")
     upi_ids = pay.get("upi_ids") or []
     raw_flags = pay.get("red_flags") or []
-    payment_red_flags = [
+    payment_red_flags = pay.get("payment_flags") or [
         {
             "code": f"PAY_{idx + 1}",
             "label": str(label),
@@ -141,10 +141,13 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
         for idx, label in enumerate(raw_flags)
     ]
     suspicious = bool(payment_red_flags)
-    illegal_ind = "Requires Verification" if (upi_ids and not gateway_domain) else "No"
+    illegal_ind = "Requires Verification" if methods or suspicious or outcome != "Success" else "No"
     return {
         "capture": {
             "status": cap_status,
+            "failure_reason": rec.get("error_detail") or (outcome if outcome != "Success" else None),
+            "redirect_chain": rec.get("redirect_chain", []),
+            "html_sha256": rec.get("html_sha256"),
             "http_status": rec.get("http_status"),
             "screenshot_path": rec.get("screenshot_path"),
             "screenshot_sha256": rec.get("screenshot_sha256"),
@@ -156,15 +159,15 @@ def _map_capture_to_contract(rec: dict[str, Any]) -> dict[str, Any]:
             "modes": methods,
             "gateway": gateway_domain,
             "gateway_domain": gateway_domain,
-            "beneficiary_visible": bool(upi_ids),
-            "anonymous_indicator": bool("Crypto" in methods or "Gift Card" in methods),
+            "beneficiary_visible": bool(pay.get("beneficiary_visible")),
+            "anonymous_indicator": bool("Crypto" in methods or "Gift Card" in methods or any(f["code"] == "P01" for f in payment_red_flags)),
             "suspicious_indicator": suspicious,
             "illegal_gateway_indicator": illegal_ind,
             "upi_ids": upi_ids,
             "candidate_payment_links": pay.get("candidate_payment_links") or [],
             "qr_image_path": rec.get("qr_image_path"),
             "payment_red_flags": payment_red_flags,
-            "payment_risk_score": min(100.0, len(payment_red_flags) * 20.0),
+            "payment_risk_score": min(100.0, sum(f["weight"] for f in payment_red_flags)),
         },
         "visible_text_excerpt": rec.get("text_excerpt"),
     }
@@ -210,7 +213,7 @@ async def analyze_url_endpoint(body: AnalyzeUrlRequest):
         except ValueError as e:
             raise HTTPException(422, str(e))
         board = await board_agent.build_board(
-            analysis, prior_indicators=body.prior_indicators, use_llm=body.use_llm
+            analysis, prior_indicators=body.prior_indicators, use_llm=False
         )
         return {
             **board,
@@ -287,6 +290,8 @@ def score_url_offline_endpoint(body: ScoreUrlRequest):
             "model_name": (ml_raw or {}).get("model_name") if isinstance(ml_raw, dict) else None,
             "calibration": (ml_raw or {}).get("calibration") if isinstance(ml_raw, dict) else None,
         },
+        "risk_components": [{"key": key, "available": available} for key, available in
+                            [("TLD", True), ("LURE", True), ("BRAND", True), ("BLACKLIST", False)]],
         "red_flags": red_flags,
         "analysis": None,
         "contract_capture": None,
@@ -382,14 +387,14 @@ def _render_contract_notice(body: ContractNoticeRequest) -> dict[str, Any]:
         "evidence.screenshot_filename": Path(shot_path).name if shot_path else na,
         "evidence.http_status": str(capture.get("http_status") or na),
         "evidence.page_title": str(capture.get("page_title") or na),
-        "evidence.tool_versions": "Kavalan Sidecar 1.0.0",
+        "evidence.tool_versions": f"Kavalan Sidecar {CONTRACT_VERSION}",
         "evidence.screenshot_image": Path(shot_path).name if shot_path else "",
         "fraud.category": str(category),
         "fraud.subcategory": na,
         "fraud.summary": str(verification.get("reviewer_remarks") or f"Verified {category} indicator."),
         "fraud.legal_provisions": "Section 79(3)(b), Information Technology Act, 2000",
-        "verification.id": case_id,
-        "verification.date": now_ist.strftime("%d-%m-%Y"),
+        "verification.id": verification.get("verification_id") or case_id,
+        "verification.date": _format_captured_at_ist(verification.get("verified_at"), ist).split(" ")[0] if verification.get("verified_at") else na,
         "intermediary.name": "Designated Intermediary / Registrar",
         "intermediary.type": "Intermediary",
         "intermediary.address": na,

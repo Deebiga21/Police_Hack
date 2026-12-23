@@ -7,7 +7,7 @@ use std::time::Duration;
 
 static OLLAMA_LOCK: Mutex<()> = Mutex::new(());
 
-const DEFAULT_MODEL: &str = "qwen3:8b-8k";
+const DEFAULT_MODEL: &str = "gemma4:e4b";
 const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 
 pub fn is_loopback_endpoint(endpoint: &str) -> bool {
@@ -53,7 +53,7 @@ struct OllamaRequest<'a> {
     system: Option<&'a str>,
     prompt: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    format: Option<&'a str>,
+    format: Option<serde_json::Value>,
     stream: bool,
     think: bool,
     keep_alive: &'a str,
@@ -86,6 +86,8 @@ impl OllamaClient {
             ));
         }
         let http = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(config.timeout_secs))
             .build()
             .map_err(|e| KavalanError::Ollama(format!("failed to build HTTP client: {e}")))?;
@@ -139,7 +141,9 @@ impl OllamaClient {
             model: &self.config.model,
             system,
             prompt,
-            format: schema,
+            format: schema.map(|s| {
+                serde_json::from_str(s).unwrap_or_else(|_| serde_json::Value::String(s.to_owned()))
+            }),
             stream: false,
             think: false,
             keep_alive: &self.config.keep_alive,
@@ -169,7 +173,18 @@ impl OllamaClient {
             return false;
         }
         let url = format!("{}/api/tags", self.config.endpoint);
-        self.http.get(&url).send().is_ok()
+        self.http
+            .get(&url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .and_then(|r| r.json::<serde_json::Value>())
+            .ok()
+            .and_then(|v| {
+                v["models"]
+                    .as_array()
+                    .map(|models| models.iter().any(|m| m["name"] == self.config.model))
+            })
+            .unwrap_or(false)
     }
 }
 

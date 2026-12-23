@@ -386,3 +386,20 @@ def test_local_capture_evidence_and_passive_guard(tmp_path: Path, monkeypatch):
     shot = Path(rec["screenshot_path"])
     assert hashlib.sha256(shot.read_bytes()).hexdigest() == rec["screenshot_sha256"]
     assert hashlib.sha256(shot.with_name("page.html").read_bytes()).hexdigest() == rec["html_sha256"]
+
+def test_payment_review_distinguishes_handles_from_display_names():
+    import capture as cap
+    from main import _map_capture_to_contract
+    def analyse(qr):
+        pay = cap.payment_intel("NEFT net banking wallet", [], False, [qr], ["http://other.test/pay"], "https://shop.test")
+        return _map_capture_to_contract({"payment": pay})["payment_intel"]
+    result = analyse("upi://pay?pa=sample@upi")
+    assert not result["beneficiary_visible"]
+    assert {"NEFT", "Wallet", "Net Banking"} <= set(result["modes"])
+    flags = result["payment_red_flags"]
+    assert {"P13", "P16"} <= {f["code"] for f in flags}
+    assert result["payment_risk_score"] == min(100, sum(f["weight"] for f in flags))
+    assert result["illegal_gateway_indicator"] == "Requires Verification"
+    named = analyse("upi://pay?pa=sample@upi&pn=Test")
+    assert named["beneficiary_visible"]
+    assert "P13" not in [f["code"] for f in named["payment_red_flags"]]

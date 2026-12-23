@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 /// Contract version (SemVer). Bumped on any change to docs/CONTRACTS.md.
-pub const CONTRACT_VERSION: &str = "1.0.0";
+pub const CONTRACT_VERSION: &str = "1.1.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaseRecord {
+    #[serde(skip)]
+    pub(crate) narration: String,
     pub id: String,
     pub complaint_id: String,
     pub raw_url: String,
@@ -60,6 +62,12 @@ pub enum BlacklistStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Capture {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_chain: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html_sha256: Option<String>,
     pub status: CaptureStatus,
     pub http_status: Option<u16>,
     pub screenshot_path: Option<String>,
@@ -88,6 +96,18 @@ pub enum CaptureStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DomainIntel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abuse_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssl_valid_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cdn: Option<String>,
     pub registrar: Option<String>,
     pub created_at: Option<String>,
     pub expires_at: Option<String>,
@@ -134,6 +154,18 @@ pub struct PaymentRedFlag {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebsiteRisk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluated: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applicable: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weighted_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_hash: Option<String>,
     pub website_type: String,
     pub fraud_type: String,
     pub ai_confidence: f64,
@@ -191,6 +223,10 @@ pub enum RelationType {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Verification {
+    #[serde(default)]
+    pub verification_id: Option<String>,
+    #[serde(default)]
+    pub verified_at: Option<String>,
     pub status: VerificationStatus,
     pub verified_category: Option<String>,
     pub reviewer_remarks: String,
@@ -240,6 +276,7 @@ impl Default for CaseRecord {
             website_risk: WebsiteRisk::default(),
             related_domains: Vec::new(),
             verification: Verification::default(),
+            narration: String::new(),
             schema_version: CONTRACT_VERSION.to_string(),
         }
     }
@@ -262,6 +299,9 @@ impl Default for Indicators {
 impl Default for Capture {
     fn default() -> Self {
         Self {
+            failure_reason: None,
+            redirect_chain: None,
+            html_sha256: None,
             status: CaptureStatus::Success,
             http_status: None,
             screenshot_path: None,
@@ -276,6 +316,12 @@ impl Default for Capture {
 impl Default for DomainIntel {
     fn default() -> Self {
         Self {
+            status: None,
+            abuse_email: None,
+            contact_email: None,
+            ssl_valid_from: None,
+            certificate_sha256: None,
+            cdn: None,
             registrar: None,
             created_at: None,
             expires_at: None,
@@ -312,6 +358,12 @@ impl Default for PaymentIntel {
 impl Default for WebsiteRisk {
     fn default() -> Self {
         Self {
+            evaluated: None,
+            applicable: None,
+            weighted_score: None,
+            source: None,
+            rationale: None,
+            prompt_hash: None,
             website_type: String::new(),
             fraud_type: String::new(),
             ai_confidence: 0.0,
@@ -332,6 +384,8 @@ impl Default for Verification {
             screenshot_viewed: false,
             capture_id: None,
             screenshot_sha256_echo: None,
+            verification_id: None,
+            verified_at: None,
             supersedes_id: None,
             overrode_system: false,
         }
@@ -344,17 +398,44 @@ mod tests {
 
     #[test]
     fn contract_enums_serialize_to_spaced_strings_and_accept_pascal_aliases() {
-        assert_eq!(serde_json::to_string(&CaptureStatus::DnsFailure).unwrap(), "\"DNS Failure\"");
-        assert_eq!(serde_json::from_str::<CaptureStatus>("\"DNS Failure\"").unwrap(), CaptureStatus::DnsFailure);
-        assert_eq!(serde_json::from_str::<CaptureStatus>("\"DnsFailure\"").unwrap(), CaptureStatus::DnsFailure);
+        assert_eq!(
+            serde_json::to_string(&CaptureStatus::DnsFailure).unwrap(),
+            "\"DNS Failure\""
+        );
+        assert_eq!(
+            serde_json::from_str::<CaptureStatus>("\"DNS Failure\"").unwrap(),
+            CaptureStatus::DnsFailure
+        );
+        assert_eq!(
+            serde_json::from_str::<CaptureStatus>("\"DnsFailure\"").unwrap(),
+            CaptureStatus::DnsFailure
+        );
 
-        assert_eq!(serde_json::to_string(&IntelStatus::UnderMonitoring).unwrap(), "\"Under Monitoring\"");
-        assert_eq!(serde_json::from_str::<IntelStatus>("\"UnderMonitoring\"").unwrap(), IntelStatus::UnderMonitoring);
+        assert_eq!(
+            serde_json::to_string(&IntelStatus::UnderMonitoring).unwrap(),
+            "\"Under Monitoring\""
+        );
+        assert_eq!(
+            serde_json::from_str::<IntelStatus>("\"UnderMonitoring\"").unwrap(),
+            IntelStatus::UnderMonitoring
+        );
 
-        assert_eq!(serde_json::to_string(&RelationType::SharedIp).unwrap(), "\"Shared IP\"");
-        assert_eq!(serde_json::from_str::<RelationType>("\"SharedIp\"").unwrap(), RelationType::SharedIp);
+        assert_eq!(
+            serde_json::to_string(&RelationType::SharedIp).unwrap(),
+            "\"Shared IP\""
+        );
+        assert_eq!(
+            serde_json::from_str::<RelationType>("\"SharedIp\"").unwrap(),
+            RelationType::SharedIp
+        );
 
-        assert_eq!(serde_json::to_string(&IllegalGatewayIndicator::RequiresVerification).unwrap(), "\"Requires Verification\"");
-        assert_eq!(serde_json::from_str::<IllegalGatewayIndicator>("\"RequiresVerification\"").unwrap(), IllegalGatewayIndicator::RequiresVerification);
+        assert_eq!(
+            serde_json::to_string(&IllegalGatewayIndicator::RequiresVerification).unwrap(),
+            "\"Requires Verification\""
+        );
+        assert_eq!(
+            serde_json::from_str::<IllegalGatewayIndicator>("\"RequiresVerification\"").unwrap(),
+            IllegalGatewayIndicator::RequiresVerification
+        );
     }
 }

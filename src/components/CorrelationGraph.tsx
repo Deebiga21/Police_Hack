@@ -21,6 +21,11 @@ export function CorrelationGraph({
 }: CorrelationGraphProps) {
   const [selectedNode, setSelectedNode] = useState<RelatedDomain | null>(null);
 
+  const [page,setPage] = useState(0);
+  const pages = Math.ceil(relatedDomains.length / 4);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const visible = relatedDomains.slice(current * 4, current * 4 + 4);
+  const move = (delta:number) => { setPage(current + delta); setSelectedNode(null); };
   const width = 460;
   const height = 220;
   const cx = width / 2;
@@ -53,12 +58,12 @@ export function CorrelationGraph({
           role="img"
           aria-label={`Infrastructure correlation graph for ${rootDomain}`}
         >
-          {relatedDomains.map((rel, idx) => {
-            const angle = (idx / relatedDomains.length) * Math.PI * 2 - Math.PI / 2;
+          {visible.map((rel, idx) => {
+            const angle = (idx / visible.length) * Math.PI * 2 - Math.PI / 2;
             const nx = cx + Math.cos(angle) * radiusX;
             const ny = cy + Math.sin(angle) * radiusY;
             const color = RELATION_COLORS[rel.relation_type];
-            const isActive = selectedNode?.domain === rel.domain;
+            const isActive = selectedNode?.domain === rel.domain && selectedNode.relation_type === rel.relation_type;
 
             return (
               <g key={`${rel.domain}-${rel.relation_type}`}>
@@ -114,16 +119,18 @@ export function CorrelationGraph({
           </g>
 
           {/* Related domain nodes */}
-          {relatedDomains.map((rel, idx) => {
-            const angle = (idx / relatedDomains.length) * Math.PI * 2 - Math.PI / 2;
+          {visible.map((rel, idx) => {
+            const angle = (idx / visible.length) * Math.PI * 2 - Math.PI / 2;
             const nx = cx + Math.cos(angle) * radiusX;
             const ny = cy + Math.sin(angle) * radiusY;
             const color = RELATION_COLORS[rel.relation_type];
-            const isActive = selectedNode?.domain === rel.domain;
+            const isActive = selectedNode?.domain === rel.domain && selectedNode.relation_type === rel.relation_type;
 
             return (
               <g
-                key={rel.domain}
+                key={rel.domain + rel.relation_type}
+                tabIndex={0} role="button" aria-label={rel.domain + " " + rel.relation_type}
+                onKeyDown={e => {if (e.key === "Enter" || e.key === " ") {e.preventDefault(); setSelectedNode(rel);}}}
                 style={{ cursor: "pointer" }}
                 onClick={() => setSelectedNode(rel)}
               >
@@ -155,6 +162,11 @@ export function CorrelationGraph({
         </svg>
       )}
 
+      {pages > 1 && <div>
+        <button disabled={current === 0} onClick={() => move(-1)}>Previous</button>
+        {" "}{current+1} / {pages}{" "}
+        <button disabled={current+1 === pages} onClick={() => move(1)}>Next</button>
+      </div>}
       {selectedNode && (
         <div className="graph-selection-banner">
           Selected Link: <strong>{selectedNode.domain}</strong> —{" "}

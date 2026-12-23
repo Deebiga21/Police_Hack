@@ -5,6 +5,14 @@ use crate::contracts::case_record::{
 use crate::db::weights::ScoringWeights;
 
 pub fn compute_payment_risk(payment_intel: &PaymentIntel, weights: &ScoringWeights) -> f64 {
+    if !payment_intel.payment_red_flags.is_empty() {
+        return payment_intel
+            .payment_red_flags
+            .iter()
+            .map(|f| f.weight)
+            .sum::<f64>()
+            .clamp(0., 100.);
+    }
     let mut score: f64 = 0.0;
 
     if payment_intel.anonymous_indicator {
@@ -15,14 +23,8 @@ pub fn compute_payment_risk(payment_intel: &PaymentIntel, weights: &ScoringWeigh
     }
     match payment_intel.illegal_gateway_indicator {
         IllegalGatewayIndicator::Yes => score += weights.weight_illegal_gateway,
-        IllegalGatewayIndicator::RequiresVerification => {
-            score += weights.weight_illegal_gateway / 2.0
-        }
+        IllegalGatewayIndicator::RequiresVerification => {}
         IllegalGatewayIndicator::No => {}
-    }
-
-    for flag in &payment_intel.payment_red_flags {
-        score += flag.weight;
     }
 
     score.min(100.0)
@@ -170,6 +172,9 @@ pub fn build_website_risk(
         website_red_flags: all_flags,
         red_flag_percentage,
         risk_level,
+        weighted_score: Some(red_flag_percentage),
+        source: Some("RULE".into()),
+        ..Default::default()
     }
 }
 

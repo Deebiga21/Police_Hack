@@ -11,11 +11,11 @@ use std::path::Path;
 
 /// Minimal valid 1x1 PNG used as deterministic synthetic evidence for empty-DB demo seeding.
 const DEMO_PNG_BYTES: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
-    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
-    0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
 ];
 
 /// Returns the app data directory: %APPDATA%\Kavalan\
@@ -96,8 +96,12 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 screenshot_path: Some(png_path_str.clone()),
                 screenshot_sha256: Some(sha_hex.clone()),
                 page_title: Some("TNEB Quick Bill Disconnect Notice — Pay Immediately".into()),
-                visible_text_excerpt: Some("Electricity service disconnection in 2 hours. Pay via UPI QR immediately.".into()),
+                visible_text_excerpt: Some(
+                    "Electricity service disconnection in 2 hours. Pay via UPI QR immediately."
+                        .into(),
+                ),
                 captured_at: Some("2026-12-20T09:00:00Z".into()),
+                ..Default::default()
             },
             domain_intel: DomainIntel {
                 registrar: Some("Synthetic Registrar Ltd".into()),
@@ -143,6 +147,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 ],
                 red_flag_percentage: 91.0,
                 risk_level: RiskLevel::Critical,
+                ..Default::default()
             },
             related_domains: vec![RelatedDomain {
                 domain: "tneb-bill-alert.test".into(),
@@ -174,8 +179,11 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 screenshot_path: Some(png_path_str.clone()),
                 screenshot_sha256: Some(sha_hex.clone()),
                 page_title: Some("Apex Quant VIP — Guaranteed 300% Monthly Returns".into()),
-                visible_text_excerpt: Some("Join Telegram VIP trading desk for guaranteed daily USDT profit.".into()),
+                visible_text_excerpt: Some(
+                    "Join Telegram VIP trading desk for guaranteed daily USDT profit.".into(),
+                ),
                 captured_at: Some("2026-12-20T09:05:00Z".into()),
+                ..Default::default()
             },
             domain_intel: DomainIntel {
                 domain_age_days: Some(11),
@@ -202,6 +210,7 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 }],
                 red_flag_percentage: 74.0,
                 risk_level: RiskLevel::High,
+                ..Default::default()
             },
             verification: Verification {
                 status: VerificationStatus::Pending,
@@ -228,8 +237,11 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
                 screenshot_path: Some(png_path_str),
                 screenshot_sha256: Some(sha_hex),
                 page_title: Some("Madras Book Fair — Event Schedule".into()),
-                visible_text_excerpt: Some("Public schedule and stall directory. No payment or login required.".into()),
+                visible_text_excerpt: Some(
+                    "Public schedule and stall directory. No payment or login required.".into(),
+                ),
                 captured_at: Some("2026-12-20T09:10:00Z".into()),
+                ..Default::default()
             },
             website_risk: WebsiteRisk {
                 website_type: "Public Informational Portal".into(),

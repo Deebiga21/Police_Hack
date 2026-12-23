@@ -21,7 +21,9 @@ pub const ALLOWED_OLLAMA_MODELS: &[&str] = &[
 pub fn validate_allowed_model(model: &str) -> Result<String> {
     let trimmed = model.trim();
     if trimmed.is_empty() {
-        return Err(KavalanError::InvalidInput("model name cannot be empty".into()));
+        return Err(KavalanError::InvalidInput(
+            "model name cannot be empty".into(),
+        ));
     }
     if !ALLOWED_OLLAMA_MODELS.contains(&trimmed) {
         return Err(KavalanError::InvalidInput(format!(
@@ -42,6 +44,7 @@ pub struct OllamaModelInfo {
 pub struct OllamaModelsStatus {
     pub ollama_up: bool,
     pub models: Vec<OllamaModelInfo>,
+    pub configured_model: String,
     pub has_qwen_8k: bool,
     pub has_qwen_base: bool,
 }
@@ -77,9 +80,10 @@ pub fn fetch_ollama_models_sync() -> OllamaModelsStatus {
             return OllamaModelsStatus {
                 ollama_up: false,
                 models: vec![],
+                configured_model: crate::ollama::client::OllamaConfig::default().model,
                 has_qwen_8k: false,
                 has_qwen_base: false,
-            }
+            };
         }
     };
 
@@ -89,19 +93,23 @@ pub fn fetch_ollama_models_sync() -> OllamaModelsStatus {
             return OllamaModelsStatus {
                 ollama_up: false,
                 models: vec![],
+                configured_model: crate::ollama::client::OllamaConfig::default().model,
                 has_qwen_8k: false,
                 has_qwen_base: false,
-            }
+            };
         }
     };
 
     let parsed: TagsResponse = resp.json().unwrap_or(TagsResponse { models: None });
     let models = parsed.models.unwrap_or_default();
     let has_qwen_8k = models.iter().any(|m| m.name.starts_with("qwen3:8b-8k"));
-    let has_qwen_base = models.iter().any(|m| m.name == "qwen3:8b" || m.name.starts_with("qwen3:8b:"));
+    let has_qwen_base = models
+        .iter()
+        .any(|m| m.name == "qwen3:8b" || m.name.starts_with("qwen3:8b:"));
     OllamaModelsStatus {
         ollama_up: true,
         models,
+        configured_model: crate::ollama::client::OllamaConfig::default().model,
         has_qwen_8k,
         has_qwen_base,
     }

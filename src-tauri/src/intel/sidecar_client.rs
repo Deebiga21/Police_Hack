@@ -1,4 +1,4 @@
-use crate::contracts::case_record::{Capture, CaseRecord, PaymentIntel, CONTRACT_VERSION};
+use crate::contracts::case_record::{CONTRACT_VERSION, Capture, CaseRecord, PaymentIntel};
 use crate::error::{KavalanError, Result};
 use reqwest::blocking::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
@@ -126,6 +126,9 @@ pub struct AnalyzeDnsDto {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct AnalyzeWhoisDto {
+    pub domain_status: Option<String>,
+    pub abuse_email: Option<String>,
+    pub contact_email: Option<String>,
     pub registrar: Option<String>,
     pub domain_created_at: Option<String>,
     pub domain_expires_at: Option<String>,
@@ -136,6 +139,8 @@ pub struct AnalyzeWhoisDto {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct AnalyzeTlsDto {
+    pub not_before: Option<String>,
+    pub certificate_sha256: Option<String>,
     pub issuer_org: Option<String>,
     pub issuer_cn: Option<String>,
     pub not_after: Option<String>,
@@ -193,6 +198,8 @@ pub struct AnalyzeUrlResponse {
     pub ml_assessment: Option<MlAssessmentDto>,
     #[serde(default)]
     pub red_flags: Vec<BoardRedFlagDto>,
+    #[serde(default)]
+    pub risk_components: Vec<serde_json::Value>,
     pub analysis: Option<AnalyzeDetailDto>,
     pub contract_capture: Option<ContractCaptureEnvelope>,
 }

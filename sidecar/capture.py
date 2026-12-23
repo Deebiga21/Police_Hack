@@ -100,7 +100,8 @@ _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _allow_loopback() -> bool:
-    return os.getenv("KAVALAN_TEST_ALLOW_LOOPBACK") == "1" or os.getenv("KAVALAN_ALLOW_PRIVATE") == "1"
+    import sys
+    return not getattr(sys, "frozen", False) and "pytest" in sys.modules and os.getenv("KAVALAN_TEST_ALLOW_LOOPBACK") == "1"
 
 
 def now_iso() -> str:
@@ -395,6 +396,10 @@ def lookup_whois(domain: str) -> dict:
             out["domain_expires_at"] = expires.isoformat()
         out["registrar"] = str(w.registrar) if w.registrar else None
         raw_text = str(w.text or w).lower()
+        out["domain_status"] = str(w.get("status") or "")[:256] or None
+        for kind, label in (("abuse_email", "abuse"), ("contact_email", "legal")):
+            match = re.search(r"(?im)^.*\b" + label + r"\b.*?([\w.+-]+@[\w.-]+\.[a-z]{2,})", raw_text)
+            out[kind] = match.group(1) if match else None
         out["privacy_redacted"] = any(tok in raw_text for tok in ("redacted", "privacy", "whoisguard", "proxy"))
         out["status"] = "OK"
     except Exception:
@@ -430,6 +435,8 @@ def inspect_tls(host: str, port: int = 443, scheme: str = "https") -> dict:
         now = datetime.now(timezone.utc)
         nb = cert.not_valid_before_utc
         na = cert.not_valid_after_utc
+        out["not_before"] = nb.isoformat()
+        out["certificate_sha256"] = hashlib.sha256(der).hexdigest()
         out["not_after"] = na.isoformat()
         out["cert_age_days"] = max(0, (now - nb).days)
         out["is_expired"] = now > na
@@ -515,23 +522,48 @@ def payment_intel(text, hosts, has_card_field, qr_payloads, links, url):
         "Crypto": bool(CRYPTO_RE.search(text) or re.search(r"\b(usdt|bitcoin)\b", low)),
         "Gift Card": bool(re.search(r"gift ?(card|voucher)", low)),
     }
-    checks = [
-        (found["UPI"] and not gateway, "Direct UPI collection with no recognised payment gateway"),
-        (qr_upi, "UPI QR code displayed on page"),
-        (found["Crypto"], "Cryptocurrency payment referenced"),
-        (found["Gift Card"], "Gift card or voucher payment referenced"),
-        (re.search(r"(send|share|upload).{0,30}(screenshot|utr)", low), "Asks payer to send a screenshot or UTR"),
-        (re.search(r"guaranteed (returns?|profit|income)|double your money", low), "Guaranteed-return claim"),
-        (re.search(r"offer (ends|expires)|only \d+ (left|slots)|act now|within \d+ minutes", low), "Urgency pressure"),
-        (has_card_field and not gateway, "Card fields with no recognised payment gateway"),
-        (any(found.values()) and url.startswith("http://"), "Payment content served without HTTPS"),
-    ]
+    for mode in ("IMPS", "NEFT", "RTGS"):
+        if re.search(r"\b" + mode.lower() + r"\b", low):
+            found[mode] = found["Bank Transfer"] = True
+    found.update({
+        "Net Banking": bool(re.search(r"\b(net|internet)[ -]?banking\b", low)),
+        "Wallet": bool(re.search(r"\b(?:e-?)?wallets?\b", low)),
+        "Payment Link": bool(candidate_payment_links),
+        "International": bool(re.search(r"\b(swift|iban|international wire|international payment)\b", low)),
+    })
+    names = [n.strip() for u in upi_links for n in parse_qs(urlsplit(u).query).get("pn", []) if n.strip()]
+    beneficiary = bool(names or re.search(r"(?:beneficiary|account holder|payee) name\s*[:=-]\s*\w+", low))
+    external = [u for u in candidate_payment_links if urlsplit(u).hostname != urlsplit(url).hostname
+                and not any((urlsplit(u).hostname or "").lower() == g or
+                            (urlsplit(u).hostname or "").lower().endswith("." + g) for g in GATEWAYS)]
+    flags = []
+    def check(code, condition, weight, label, reason):
+        if condition:
+            flags.append(dict(code=code, label=label, weight=weight, reason=reason))
+
+    check("P01", re.search(r"anonymous (payment|transfer)|no kyc required", low), 18, "Anonymous transfer", "Page advertises anonymity or no identity checks.")
+    check("P02", re.search(r"(pay|transfer|deposit|send).{0,45}(personal|individual) (bank )?account", low), 16, "Personal account", "Instructions direct funds to a personal account.")
+    check("P03", re.search(r"(pay|transfer|send).{0,45}third.party account", low), 16, "Third-party account", "Page refers to forwarding funds to a third party. Verify affiliation.")
+    check("P04", upi_ids and re.search(r"(upi|payee).{0,35}(different name|name mismatch)", low), 12, "Payee discrepancy", "Page mentions a name mismatch. Check the trading name.")
+    check("P05", len(upi_ids)>1, 10, "Multiple payment IDs", "Multiple payees or handles appear. Check their relationship.")
+    check("P06", external, 10, "External payment link", "An unrecognised external host appears in a payment link. Destination was not followed.")
+    check("P07", has_card_field and not gateway, 15, "Unidentified processor", "Card fields appear without a recognised gateway.")
+    check("P08", re.search(r"(unlicensed|unauthori[sz]ed|unregistered) payment gateway", low), 12, "Gateway authorisation review", "Page mentions an unlicensed gateway. Verify with an authorised source.")
+    check("P09", gateway and external, 8, "Multiple processor domains", "A recognised gateway and another payment host appear together. Check the relationship.")
+    check("P10", any(u.lower().startswith("http://") for u in external), 18, "Insecure external payment page", "An external payment link uses plain HTTP.")
+    check("P11", found["Crypto"], 20, "Virtual assets", "Page references cryptocurrency. Review the payment instructions.")
+    check("P12", found["Gift Card"], 15, "Gift card or voucher", "Page references gift cards or vouchers as a possible payment method.")
+    check("P13", any(q.lower().startswith("upi://") and not any(v.strip() for v in parse_qs(urlsplit(q).query).get("pn", [])) for q in qr_payloads), 14, "Unnamed QR beneficiary", "A payment QR lacks a payee name.")
+    check("P14", (found["Gift Card"] or found["Crypto"]) and re.search(r"government fee|income tax|police fine", low), 18, "Unusual payment method", "Official fees appear alongside virtual assets or vouchers.")
+    check("P16", (upi_ids or found["Bank Transfer"]) and not gateway, 10, "Embedded transfer details", "Direct transfer details appear without a recognised gateway.")
     return {
         "methods": [k for k, v in found.items() if v],
         "gateway_domain": gateway,
         "upi_ids": upi_ids,
+        "beneficiary_visible": beneficiary,
         "candidate_payment_links": candidate_payment_links,
-        "red_flags": [msg for cond, msg in checks if cond],
+        "red_flags": [f["label"] for f in flags],
+        "payment_flags": flags,
     }
 
 
@@ -545,7 +577,7 @@ async def capture(url: str) -> dict:
 
     cid = uuid.uuid4().hex
     folder = DATA_DIR / "captures" / cid
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=False)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     rec: dict = {
@@ -705,16 +737,16 @@ async def capture(url: str) -> dict:
                 try:
                     shot = await page.screenshot(full_page=True, type="png", timeout=20_000)
                     shot_file = folder / "page.png"
-                    if not shot_file.exists():
-                        shot_file.write_bytes(shot)
+                    with shot_file.open("xb") as out:
+                        out.write(shot)
                     rec["screenshot_path"] = str(shot_file)
                     rec["screenshot_sha256"] = hashlib.sha256(shot).hexdigest()
 
                     raw_html = await page.content()
                     html_bytes = raw_html.encode("utf-8", errors="replace")
                     html_file = folder / "page.html"
-                    if not html_file.exists():
-                        html_file.write_bytes(html_bytes)
+                    with html_file.open("xb") as out:
+                        out.write(html_bytes)
                     rec["html_sha256"] = hashlib.sha256(html_bytes).hexdigest()
 
                     rec["page_title"] = (await page.title())[:200]
@@ -751,8 +783,8 @@ async def capture(url: str) -> dict:
                             qr_payloads += values
                             if not rec["qr_image_path"] or values[0].lower().startswith("upi://"):
                                 qr_file = folder / "qr.png"
-                                if not qr_file.exists():
-                                    qr_file.write_bytes(png)
+                                with qr_file.open("xb") as out:
+                                    out.write(png)
                                 rec["qr_image_path"] = str(qr_file)
                 except PWError as e:
                     rec["error_detail"] = f"Partial capture: {e.message.splitlines()[0]}"
@@ -776,7 +808,8 @@ async def capture(url: str) -> dict:
         finally:
             await browser.close()
 
-    (folder / "record.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
+    with (folder / "record.json").open("x", encoding="utf-8") as out:
+        json.dump(rec, out, indent=2, ensure_ascii=False)
     return rec
 
 

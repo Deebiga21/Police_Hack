@@ -412,6 +412,7 @@ export interface OllamaModelInfo {
 export interface OllamaModelsStatus {
   ollama_up: boolean;
   models: OllamaModelInfo[];
+  configured_model?: string;
   has_qwen_8k: boolean;
   has_qwen_base: boolean;
 }

@@ -74,7 +74,7 @@ fn level_for_score(score: f64) -> RiskLevel {
     }
 }
 
-fn apply_sidecar_analysis(
+pub(super) fn apply_sidecar_analysis(
     case: &mut CaseRecord,
     resp: AnalyzeUrlResponse,
     configured: Option<&ScoringWeights>,
@@ -110,6 +110,9 @@ fn apply_sidecar_analysis(
             }
         }
         if let Some(whois) = detail.whois {
+            case.domain_intel.status = whois.domain_status;
+            case.domain_intel.abuse_email = whois.abuse_email;
+            case.domain_intel.contact_email = whois.contact_email;
             if whois.registrar.is_some() {
                 case.domain_intel.registrar = whois.registrar;
             }
@@ -127,6 +130,8 @@ fn apply_sidecar_analysis(
             }
         }
         if let Some(tls) = detail.tls {
+            case.domain_intel.ssl_valid_from = tls.not_before;
+            case.domain_intel.certificate_sha256 = tls.certificate_sha256;
             let issuer = tls.issuer_org.or(tls.issuer_cn);
             if issuer.is_some() {
                 case.domain_intel.ssl_issuer = issuer;
@@ -240,13 +245,24 @@ fn apply_sidecar_analysis(
 
     let ai_confidence = (resp.confidence.unwrap_or_default() * 100.0).clamp(0.0, 100.0);
 
+    let available = resp
+        .risk_components
+        .iter()
+        .filter(|v| v["available"] == true)
+        .count();
+    let has_components = !resp.risk_components.is_empty();
     case.website_risk = WebsiteRisk {
+        evaluated: has_components.then_some(available),
+        applicable: has_components.then_some(resp.risk_components.len()),
         website_type,
         fraud_type,
         ai_confidence,
         website_red_flags: flags,
         red_flag_percentage: effective_pct,
         risk_level,
+        source: Some("RULE".into()),
+        weighted_score: Some(effective_pct),
+        ..Default::default()
     };
 }
 
@@ -287,11 +303,63 @@ fn persist_import(conn: &mut Connection, case: &mut CaseRecord) -> Result<()> {
     {
         case.intel_status = IntelStatus::PreviouslyReported;
     }
+    super::investigation::apply_feed(&tx, case)?;
+    let weights = configured_weights(&tx)?.unwrap_or_default();
+    let risk = &mut case.website_risk;
+    if case.blacklist_status != BlacklistStatus::Unknown {
+        if let Some(n) = &mut risk.evaluated {
+            *n += 1;
+        }
+    }
+    if case.blacklist_status == BlacklistStatus::ConfirmedBlacklisted {
+        risk.website_red_flags.push(WebsiteRedFlag {
+            category: RedFlagCategory::Correlation,
+            label: "Confirmed blacklist match".into(),
+            reason: case
+                .blacklist_source
+                .clone()
+                .unwrap_or_else(|| "Local intelligence".into()),
+            weight: weights.weight_blacklist_match,
+        });
+        risk.red_flag_percentage =
+            (risk.red_flag_percentage + weights.weight_blacklist_match).min(100.);
+    }
+    if case.intel_status == IntelStatus::PreviouslyReported {
+        risk.website_red_flags.push(WebsiteRedFlag {
+            category: RedFlagCategory::Correlation,
+            label: "Previous complaint".into(),
+            reason: "A local record already references this domain. Verify independence.".into(),
+            weight: weights.weight_lookalike,
+        });
+        risk.red_flag_percentage = (risk.red_flag_percentage + weights.weight_lookalike).min(100.);
+    }
+    risk.weighted_score = Some(risk.red_flag_percentage);
+    if case.domain.is_empty() {
+        risk.weighted_score = None;
+    }
+    let [medium, high, critical] = super::investigation::limits(&tx)?;
+    let pct = case.website_risk.red_flag_percentage;
+    case.website_risk.risk_level = if pct >= critical as f64 {
+        RiskLevel::Critical
+    } else if pct >= high as f64 {
+        RiskLevel::High
+    } else if pct >= medium as f64 {
+        RiskLevel::Medium
+    } else {
+        RiskLevel::Low
+    };
     if case.incomplete_capture() {
         case.website_risk.website_type = "Partial analysis".into();
-        case.website_risk.fraud_type = case.assessment_category().to_owned();
+        if case.website_risk.rationale.is_none()
+            || case.website_risk.fraud_type.starts_with("Benign")
+        {
+            case.website_risk.fraud_type = case.assessment_category().to_owned();
+        }
     }
     insert_case(&tx, case)?;
+    if case.capture.captured_at.is_some() {
+        super::investigation::snapshot(&tx, case)?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -310,8 +378,9 @@ fn process_ingested_cases(
         [],
         |r| r.get(0),
     )?;
-    let allow_private = std::env::var("KAVALAN_TEST_ALLOW_LOOPBACK").as_deref() == Ok("1");
+    let allow_private = false;
     let total = cases.len();
+    let model = OllamaClient::new().ok().filter(OllamaClient::is_available);
 
     for (idx, case) in cases.iter_mut().enumerate() {
         if let Some(w) = window {
@@ -332,6 +401,7 @@ fn process_ingested_cases(
         }
         if case.raw_url.is_empty() {
             case.capture.visible_text_excerpt = Some("No website URL in complaint".into());
+            crate::ollama::assessment::assess(case, model.as_ref());
             persist_import(&mut conn, case)?;
             continue;
         }
@@ -374,6 +444,7 @@ fn process_ingested_cases(
                 ),
                 ..Default::default()
             };
+            crate::ollama::assessment::assess(case, model.as_ref());
             persist_import(&mut conn, case)?;
             continue;
         }
@@ -420,7 +491,7 @@ fn process_ingested_cases(
             // Stage 3 & 4: Prefer sidecar POST /analyze-url (retrained ML scorer + board_agent + passive capture)
             let mut sidecar_done = false;
             if sidecar.is_available() {
-                if let Ok(analysis_resp) = sidecar.analyze_url(&case.raw_url, total <= 3) {
+                if let Ok(analysis_resp) = sidecar.analyze_url(&case.raw_url, false) {
                     apply_sidecar_analysis(case, analysis_resp, configured.as_ref());
                     sidecar_done = true;
                 } else if let Ok((capture, payment_intel, text_excerpt)) =
@@ -497,9 +568,15 @@ fn process_ingested_cases(
             }
         }
 
+        for flag in &mut case.payment_intel.payment_red_flags {
+            flag.weight = (flag.weight * weights.weight_payment_gateway / 25.0)
+                .round()
+                .min(100.);
+        }
         case.payment_intel.payment_risk_score = compute_payment_risk(&case.payment_intel, &weights);
 
         // Stage 5: Save to DB
+        crate::ollama::assessment::assess(case, model.as_ref());
         persist_import(&mut conn, case)?;
     }
 
@@ -559,7 +636,7 @@ pub async fn analyze_single_url(
         format!("https://{trimmed}")
     };
 
-    let allow_private = std::env::var("KAVALAN_TEST_ALLOW_LOOPBACK").as_deref() == Ok("1");
+    let allow_private = false;
     let offline = state.offline_mode.load(Ordering::Relaxed) && !allow_online_once.unwrap_or(false);
 
     tokio::task::spawn_blocking(move || {

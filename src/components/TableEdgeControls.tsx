@@ -11,10 +11,16 @@ import {
 } from "lucide-react";
 import type { CaseRecord, RiskLevel } from "../types/kavalan";
 
-export type RiskFilter = "All" | RiskLevel;
+export type RiskFilter = "All" | "Partial" | RiskLevel;
 
 interface TableEdgeControlsProps {
   cases: CaseRecord[];
+  total: number;
+  page: number;
+  pageCount: number;
+  onPage: (page: number) => void;
+  query: string;
+  onQuery: (value: string) => void;
   activeCaseId: string | null;
   activeFilter: RiskFilter;
   onFilterChange: (filter: RiskFilter) => void;
@@ -29,10 +35,11 @@ const FILTERS: Array<{ id: RiskFilter; label: string }> = [
   { id: "High", label: "High Risk" },
   { id: "Medium", label: "Medium" },
   { id: "Low", label: "Low" },
+  { id: "Partial", label: "Partial" },
 ];
 
 export function TableEdgeControls({
-  cases,
+  cases, total, page, pageCount, onPage, query, onQuery,
   activeCaseId,
   activeFilter,
   onFilterChange,
@@ -99,7 +106,7 @@ export function TableEdgeControls({
       >
         <PanelLeftOpen size={15} />
         <span>Case Queue</span>
-        <span className="left-dock-toggle-count">{cases.length}</span>
+        <span className="left-dock-toggle-count">{total}</span>
       </button>
     );
   }
@@ -112,7 +119,7 @@ export function TableEdgeControls({
           <span>CASE INGESTION & QUEUE</span>
         </div>
         <div className="dock-header-actions">
-          <span className="dock-count">{cases.length} Cases</span>
+          <span className="dock-count">{total} Cases</span>
           <button
             type="button"
             className="dock-close-btn"
@@ -153,7 +160,7 @@ export function TableEdgeControls({
           className="btn-hitl-save"
           disabled={scanningUrl || !liveUrl.trim()}
           style={{ padding: "6px 9px", fontSize: 11, whiteSpace: "nowrap" }}
-          title="Run passive capture + ML URL classifier + qwen3:8b-8k brief"
+          title="Run passive capture + ML URL classifier + local assessment"
         >
           <Globe size={12} />
           {scanningUrl ? "Scanning..." : "Scan"}
@@ -170,8 +177,15 @@ export function TableEdgeControls({
         </div>
       )}
 
+      <input className="case-search" type="search" placeholder="Search complaints, URLs, IPs or UPI"
+        aria-label="Search cases and indicators" value={query} onChange={e => onQuery(e.target.value)} />
+      {pageCount > 1 && <nav aria-label="Case pages" className="case-pages">
+        <button type="button" disabled={!page} onClick={() => onPage(page - 1)}>Previous</button>
+        <span aria-live="polite">{page + 1} / {pageCount}</span>
+        <button type="button" disabled={page + 1 >= pageCount} onClick={() => onPage(page + 1)}>Next</button>
+      </nav>}
       {/* Scrollable Complaint Cards */}
-      <div className="queue-list">
+      <div className="queue-list" key={page + activeFilter + query}>
         {cases.map((c) => {
           const isSelected = c.id === activeCaseId;
           const isConfirmed = c.verification.status === "Confirmed";
@@ -227,7 +241,7 @@ export function TableEdgeControls({
         {cases.length === 0 && (
           <div className="queue-empty">
             <AlertCircle size={16} />
-            <span>No cases match this risk filter.</span>
+            <span>No cases to show. Check filters or import a complaint file.</span>
           </div>
         )}
       </div>
@@ -250,7 +264,7 @@ export function TableEdgeControls({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.xlsx,.xls"
+          accept=".csv,.xlsx"
           style={{ display: "none" }}
           onChange={handleFileChange}
         />

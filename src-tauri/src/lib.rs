@@ -13,7 +13,10 @@ use tauri::Manager;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Kavalan Rust backend!", name)
+    format!(
+        "Hello, {}! You've been greeted from Kavalan Rust backend!",
+        name
+    )
 }
 
 pub fn run() {
@@ -29,6 +32,7 @@ pub fn run() {
             offline_mode: std::sync::atomic::AtomicBool::new(true),
         })
         .setup(|app| {
+            commands::investigation::start(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let procs = handle.state::<supervisor::ManagedProcesses>();
@@ -39,6 +43,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             greet,
+            commands::investigation::investigation,
+            commands::investigation::configure_monitor,
+            commands::investigation::acknowledge_alert,
+            commands::investigation::review_flags,
+            commands::investigation::import_intelligence,
+            commands::investigation::export_monitoring,
             commands::ingest::ingest_ncrp_file,
             commands::ingest::ingest_ncrp_bytes,
             commands::ingest::analyze_single_url,

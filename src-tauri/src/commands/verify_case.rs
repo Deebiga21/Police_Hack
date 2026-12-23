@@ -39,7 +39,7 @@ pub fn verify_case_with_conn(
         _ => {
             return Err(KavalanError::InvalidInput(format!(
                 "invalid verification status: {status}"
-            )))
+            )));
         }
     };
 
@@ -52,7 +52,7 @@ pub fn verify_case_with_conn(
         _ => {
             return Err(KavalanError::InvalidInput(format!(
                 "invalid action: {action}"
-            )))
+            )));
         }
     };
 
@@ -85,7 +85,8 @@ pub fn verify_case_with_conn(
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 KavalanError::VerificationRequired(
-                    "H2: capture has no stored screenshot_sha256; cannot confirm without evidence".into(),
+                    "H2: capture has no stored screenshot_sha256; cannot confirm without evidence"
+                        .into(),
                 )
             })?;
 
@@ -97,7 +98,8 @@ pub fn verify_case_with_conn(
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 KavalanError::VerificationRequired(
-                    "H2: capture has no stored screenshot_path; cannot confirm without evidence".into(),
+                    "H2: capture has no stored screenshot_path; cannot confirm without evidence"
+                        .into(),
                 )
             })?;
 
@@ -114,12 +116,20 @@ pub fn verify_case_with_conn(
         }
 
         if capture_id.as_deref() != Some(case_id)
-            || existing.capture.status != crate::contracts::case_record::CaptureStatus::Success {
-            return Err(KavalanError::VerificationRequired("H2: review this case’s successful capture".into()));
+            || existing.capture.status != crate::contracts::case_record::CaptureStatus::Success
+        {
+            return Err(KavalanError::VerificationRequired(
+                "H2: review this case’s successful capture".into(),
+            ));
         }
         if trimmed_category.to_ascii_lowercase().starts_with("benign")
-            || trimmed_category.to_ascii_lowercase().starts_with("undetermined") {
-            return Err(KavalanError::InvalidInput("Choose a fraud category for confirmation or record a non-fraud decision".into()));
+            || trimmed_category
+                .to_ascii_lowercase()
+                .starts_with("undetermined")
+        {
+            return Err(KavalanError::InvalidInput(
+                "Choose a fraud category for confirmation or record a non-fraud decision".into(),
+            ));
         }
         let path = Path::new(path_str);
         if !path.is_file() {
@@ -144,6 +154,18 @@ pub fn verify_case_with_conn(
         ));
     }
 
+    if verification_status != VerificationStatus::Confirmed && matches!(action, "Block" | "Notice")
+    {
+        return Err(KavalanError::VerificationRequired(
+            "Confirm evidence before recommending enforcement".into(),
+        ));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let previous: Option<String> = tx.query_row(
+        "SELECT (SELECT coalesce(json_extract(data,'$.verification_id'),cast(id as text)) FROM investigation_log WHERE case_id=? AND kind='decision' ORDER BY id DESC LIMIT 1)",
+        [case_id],
+        |r| r.get(0),
+    )?;
     let verification = Verification {
         status: verification_status,
         verified_category: if trimmed_category.is_empty() {
@@ -156,11 +178,20 @@ pub fn verify_case_with_conn(
         screenshot_viewed: viewed,
         capture_id,
         screenshot_sha256_echo: normalized_echo,
-        supersedes_id: None,
+        verification_id: Some(uuid::Uuid::new_v4().to_string()),
+        verified_at: Some(chrono::Utc::now().to_rfc3339()),
+        supersedes_id: previous,
         overrode_system,
     };
 
-    update_verification(conn, case_id, &verification)?;
+    update_verification(&tx, case_id, &verification)?;
+    super::investigation::append(
+        &tx,
+        case_id,
+        "decision",
+        serde_json::to_value(&verification)?,
+    )?;
+    tx.commit()?;
 
     get_case(conn, case_id)?
         .ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found after update")))
@@ -197,7 +228,10 @@ mod tests {
     use crate::db::cases::insert_case;
     use crate::db::schema;
 
-    fn setup_case_with_evidence(sha: Option<&str>, path: Option<String>) -> (Connection, CaseRecord) {
+    fn setup_case_with_evidence(
+        sha: Option<&str>,
+        path: Option<String>,
+    ) -> (Connection, CaseRecord) {
         let conn = Connection::open_in_memory().unwrap();
         schema::init(&conn).unwrap();
         let mut c = CaseRecord::default();
@@ -271,7 +305,8 @@ mod tests {
         fs::write(&img_path, b"fake-png-evidence").unwrap();
         let expected = sha256_file_hex(&img_path).unwrap();
 
-        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
+        let (conn, c) =
+            setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
         let err = verify_case_with_conn(
             &conn,
             &c.id,
@@ -291,9 +326,17 @@ mod tests {
     fn h2_rejects_wrong_capture_even_with_matching_hash() {
         let (conn, c) = setup_case_with_evidence(Some("abc"), Some("shot.png".into()));
         let err = verify_case_with_conn(
-            &conn, &c.id, "Confirmed", "Phishing", "Reviewed", "Notice",
-            Some(true), Some("another-case".into()), Some("abc".into()),
-        ).unwrap_err();
+            &conn,
+            &c.id,
+            "Confirmed",
+            "Phishing",
+            "Reviewed",
+            "Notice",
+            Some(true),
+            Some("another-case".into()),
+            Some("abc".into()),
+        )
+        .unwrap_err();
         assert!(matches!(err, KavalanError::VerificationRequired(_)));
     }
 
@@ -304,7 +347,8 @@ mod tests {
         fs::write(&img_path, b"fake-png-evidence").unwrap();
         let expected = sha256_file_hex(&img_path).unwrap();
 
-        let (conn, c) = setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
+        let (conn, c) =
+            setup_case_with_evidence(Some(&expected), Some(img_path.to_string_lossy().into()));
         let updated = verify_case_with_conn(
             &conn,
             &c.id,
@@ -319,6 +363,8 @@ mod tests {
         .unwrap();
         assert_eq!(updated.verification.status, VerificationStatus::Confirmed);
         assert!(updated.verification.screenshot_viewed);
+        assert!(updated.verification.verification_id.is_some());
+        assert!(updated.verification.verified_at.is_some());
         assert_eq!(
             updated.verification.screenshot_sha256_echo.as_deref(),
             Some(expected.as_str())

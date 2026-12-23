@@ -1,14 +1,22 @@
 use crate::contracts::case_record::{CaseRecord, VerificationStatus};
 use crate::error::{KavalanError, Result};
 use rusqlite::Connection;
-use sha2::Digest;
 use serde_json;
+use sha2::Digest;
 
 impl CaseRecord {
     pub fn incomplete_capture(&self) -> bool {
         self.capture.status != crate::contracts::case_record::CaptureStatus::Success
-            || self.capture.screenshot_sha256.as_deref().is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
-            || self.capture.screenshot_path.as_deref().is_none_or(str::is_empty)
+            || self
+                .capture
+                .screenshot_sha256
+                .as_deref()
+                .is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            || self
+                .capture
+                .screenshot_path
+                .as_deref()
+                .is_none_or(str::is_empty)
     }
 
     pub fn assessment_level(&self) -> String {
@@ -20,8 +28,14 @@ impl CaseRecord {
     }
 
     pub fn assessment_category(&self) -> &str {
-        if self.incomplete_capture() && (self.website_risk.risk_level == crate::contracts::case_record::RiskLevel::Low
-            || self.website_risk.fraud_type.to_ascii_lowercase().starts_with("benign")) {
+        if self.incomplete_capture()
+            && (self.website_risk.risk_level == crate::contracts::case_record::RiskLevel::Low
+                || self
+                    .website_risk
+                    .fraud_type
+                    .to_ascii_lowercase()
+                    .starts_with("benign"))
+        {
             "Undetermined — further examination required"
         } else {
             &self.website_risk.fraud_type
@@ -45,7 +59,8 @@ pub fn insert_case(conn: &Connection, case: &CaseRecord) -> Result<()> {
             case.domain,
             serde_json::to_string(&case.indicators).map_err(|e| KavalanError::SerdeJson(e))?,
             serde_json::to_string(&case.intel_status).map_err(|e| KavalanError::SerdeJson(e))?,
-            serde_json::to_string(&case.blacklist_status).map_err(|e| KavalanError::SerdeJson(e))?,
+            serde_json::to_string(&case.blacklist_status)
+                .map_err(|e| KavalanError::SerdeJson(e))?,
             case.blacklist_source,
             serde_json::to_string(&case.capture).map_err(|e| KavalanError::SerdeJson(e))?,
             serde_json::to_string(&case.domain_intel).map_err(|e| KavalanError::SerdeJson(e))?,
@@ -56,7 +71,12 @@ pub fn insert_case(conn: &Connection, case: &CaseRecord) -> Result<()> {
             case.schema_version,
         ],
     )?;
-    audit_log(conn, Some(&case.id), "ingest_case", &serde_json::to_string(case).map_err(|e| KavalanError::SerdeJson(e))?)
+    audit_log(
+        conn,
+        Some(&case.id),
+        "ingest_case",
+        &serde_json::to_string(case).map_err(|e| KavalanError::SerdeJson(e))?,
+    )
 }
 
 pub fn list_cases(conn: &Connection) -> Result<Vec<CaseRecord>> {
@@ -65,7 +85,7 @@ pub fn list_cases(conn: &Connection) -> Result<Vec<CaseRecord>> {
             blacklist_status, blacklist_source, capture, domain_intel, payment_intel,
             website_risk, related_domains, verification, schema_version FROM cases
          WHERE ?1 OR id NOT IN ('demo-case-001','demo-case-002','demo-case-003')
-         ORDER BY created_at DESC, rowid DESC"
+         ORDER BY created_at DESC, rowid DESC",
     )?;
     let demo = crate::db::connection::demo_mode();
     let rows = stmt.query_map([demo], |row| {
@@ -75,16 +95,71 @@ pub fn list_cases(conn: &Connection) -> Result<Vec<CaseRecord>> {
             raw_url: row.get(2)?,
             final_url: row.get(3)?,
             domain: row.get(4)?,
-            indicators: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e)))?,
-            intel_status: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e)))?,
-            blacklist_status: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?,
+            indicators: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    5,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            intel_status: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            blacklist_status: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
             blacklist_source: row.get(8)?,
-            capture: serde_json::from_str(&row.get::<_, String>(9)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(e)))?,
-            domain_intel: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e)))?,
-            payment_intel: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e)))?,
-            website_risk: serde_json::from_str(&row.get::<_, String>(12)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(e)))?,
-            related_domains: serde_json::from_str(&row.get::<_, String>(13)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(e)))?,
-            verification: serde_json::from_str(&row.get::<_, String>(14)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(14, rusqlite::types::Type::Text, Box::new(e)))?,
+            capture: serde_json::from_str(&row.get::<_, String>(9)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            domain_intel: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    10,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            payment_intel: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    11,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            website_risk: serde_json::from_str(&row.get::<_, String>(12)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    12,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            related_domains: serde_json::from_str(&row.get::<_, String>(13)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    13,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            verification: serde_json::from_str(&row.get::<_, String>(14)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    14,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            narration: String::new(),
             schema_version: row.get(15)?,
         })
     })?;
@@ -100,7 +175,7 @@ pub fn get_case(conn: &Connection, case_id: &str) -> Result<Option<CaseRecord>> 
         "SELECT id, complaint_id, raw_url, final_url, domain, indicators, intel_status,
             blacklist_status, blacklist_source, capture, domain_intel, payment_intel,
             website_risk, related_domains, verification, schema_version FROM cases
-         WHERE id = ?1"
+         WHERE id = ?1",
     )?;
     let row = stmt.query_row(rusqlite::params![case_id], |row| {
         Ok(CaseRecord {
@@ -109,16 +184,71 @@ pub fn get_case(conn: &Connection, case_id: &str) -> Result<Option<CaseRecord>> 
             raw_url: row.get(2)?,
             final_url: row.get(3)?,
             domain: row.get(4)?,
-            indicators: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e)))?,
-            intel_status: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e)))?,
-            blacklist_status: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?,
+            indicators: serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    5,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            intel_status: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            blacklist_status: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
             blacklist_source: row.get(8)?,
-            capture: serde_json::from_str(&row.get::<_, String>(9)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(e)))?,
-            domain_intel: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e)))?,
-            payment_intel: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e)))?,
-            website_risk: serde_json::from_str(&row.get::<_, String>(12)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(e)))?,
-            related_domains: serde_json::from_str(&row.get::<_, String>(13)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(e)))?,
-            verification: serde_json::from_str(&row.get::<_, String>(14)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(14, rusqlite::types::Type::Text, Box::new(e)))?,
+            capture: serde_json::from_str(&row.get::<_, String>(9)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            domain_intel: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    10,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            payment_intel: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    11,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            website_risk: serde_json::from_str(&row.get::<_, String>(12)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    12,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            related_domains: serde_json::from_str(&row.get::<_, String>(13)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    13,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            verification: serde_json::from_str(&row.get::<_, String>(14)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    14,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+            narration: String::new(),
             schema_version: row.get(15)?,
         })
     });
@@ -148,7 +278,8 @@ pub fn update_case(conn: &Connection, case: &CaseRecord) -> Result<()> {
             case.domain,
             serde_json::to_string(&case.indicators).map_err(|e| KavalanError::SerdeJson(e))?,
             serde_json::to_string(&case.intel_status).map_err(|e| KavalanError::SerdeJson(e))?,
-            serde_json::to_string(&case.blacklist_status).map_err(|e| KavalanError::SerdeJson(e))?,
+            serde_json::to_string(&case.blacklist_status)
+                .map_err(|e| KavalanError::SerdeJson(e))?,
             case.blacklist_source,
             serde_json::to_string(&case.capture).map_err(|e| KavalanError::SerdeJson(e))?,
             serde_json::to_string(&case.domain_intel).map_err(|e| KavalanError::SerdeJson(e))?,
@@ -162,9 +293,14 @@ pub fn update_case(conn: &Connection, case: &CaseRecord) -> Result<()> {
     Ok(())
 }
 
-pub fn update_verification(conn: &Connection, case_id: &str, verification: &crate::contracts::case_record::Verification) -> Result<()> {
+pub fn update_verification(
+    conn: &Connection,
+    case_id: &str,
+    verification: &crate::contracts::case_record::Verification,
+) -> Result<()> {
     let case_opt = get_case(conn, case_id)?;
-    let mut case = case_opt.ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found")))?;
+    let mut case =
+        case_opt.ok_or_else(|| KavalanError::NotFound(format!("case {case_id} not found")))?;
 
     if verification.status == VerificationStatus::Confirmed {
         if !verification.screenshot_viewed {
@@ -172,17 +308,27 @@ pub fn update_verification(conn: &Connection, case_id: &str, verification: &crat
                 "H2: screenshot_viewed must be true for CONFIRMED".into(),
             ));
         }
-        if let (Some(echo_hash), Some(capture_path)) = (&verification.screenshot_sha256_echo, &case.capture.screenshot_path) {
+        if let (Some(echo_hash), Some(capture_path)) = (
+            &verification.screenshot_sha256_echo,
+            &case.capture.screenshot_path,
+        ) {
             let actual_hash = sha256_file(capture_path)?;
             if actual_hash != *echo_hash {
-                return Err(KavalanError::EvidenceTampered("H2: screenshot SHA-256 mismatch".into()));
+                return Err(KavalanError::EvidenceTampered(
+                    "H2: screenshot SHA-256 mismatch".into(),
+                ));
             }
         }
     }
 
     case.verification = verification.clone();
     update_case(conn, &case)?;
-    audit_log(conn, Some(case_id), "verify_case", &serde_json::to_string(verification).map_err(|e| KavalanError::SerdeJson(e))?)
+    audit_log(
+        conn,
+        Some(case_id),
+        "verify_case",
+        &serde_json::to_string(verification).map_err(|e| KavalanError::SerdeJson(e))?,
+    )
 }
 
 fn sha256_file(path: &str) -> Result<String> {
@@ -193,13 +339,20 @@ fn sha256_file(path: &str) -> Result<String> {
     let mut buf = [0u8; 8192];
     loop {
         let n = file.read(&mut buf)?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         hasher.update(&buf[..n]);
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub(crate) fn audit_log(conn: &Connection, case_id: Option<&str>, action: &str, payload: &str) -> Result<()> {
+pub(crate) fn audit_log(
+    conn: &Connection,
+    case_id: Option<&str>,
+    action: &str,
+    payload: &str,
+) -> Result<()> {
     let previous_hash = get_last_hash(conn)?;
     let row_hash = compute_row_hash(&previous_hash, action, payload);
     conn.execute(
@@ -217,7 +370,9 @@ fn get_last_hash(conn: &Connection) -> Result<Option<String>> {
 
 fn compute_row_hash(prev: &Option<String>, action: &str, payload: &str) -> String {
     let mut s = String::new();
-    if let Some(p) = prev { s.push_str(p); }
+    if let Some(p) = prev {
+        s.push_str(p);
+    }
     s.push_str(action);
     s.push_str(payload);
     format!("{:x}", sha2::Sha256::digest(s.as_bytes()))

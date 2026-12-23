@@ -34,6 +34,9 @@ export type CaptureStatus =
   | "Access Denied";
 
 export interface CaptureResult {
+  redirect_chain?: string[] | null;
+  html_sha256?: string | null;
+  failure_reason?: string | null;
   status: CaptureStatus;
   http_status: number | null;
   screenshot_path: string | null;
@@ -44,6 +47,12 @@ export interface CaptureResult {
 }
 
 export interface DomainIntel {
+  status?: string | null;
+  abuse_email?: string | null;
+  contact_email?: string | null;
+  certificate_sha256?: string | null;
+  ssl_valid_from?: string | null;
+  cdn?: string | null;
   registrar: string | null;
   created_at: string | null;
   expires_at: string | null;
@@ -91,6 +100,12 @@ export interface WebsiteRedFlag {
 }
 
 export interface WebsiteRisk {
+  evaluated?: number | null;
+  applicable?: number | null;
+  weighted_score?: number | null;
+  source?: string | null;
+  prompt_hash?: string | null;
+  rationale?: string | null;
   website_type: string;
   fraud_type: string;
   ai_confidence: number;
@@ -130,6 +145,9 @@ export interface VerificationState {
   status: VerificationStatus;
   verified_category: string | null;
   reviewer_remarks: string;
+  verification_id?: string | null;
+  verified_at?: string | null;
+  supersedes_id?: string | null;
   action_recommended: RecommendedAction;
   screenshot_viewed?: boolean;
   capture_id?: string | null;

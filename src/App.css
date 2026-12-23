@@ -3638,3 +3638,26 @@ body,
   color: #ffd58a;
   border-color: #82602f;
 }
+
+.review-intel { font-size: 12px; line-height: 1.45; color: #cbd5e1; overflow-wrap: anywhere; }
+.review-intel summary { cursor: pointer; color: #f8fafc; padding: 4px 0; }
+.case-match { display: grid; gap: 4px; width: 100%; text-align: left; background: #111c2b; color: #cbd5e1;
+  border: 1px solid #374458; padding: 9px; border-radius: 6px; margin: 6px 0; cursor: pointer; }
+.case-match strong { color: #a7f3d0; }
+.case-match:hover, .case-match:focus-visible { border-color: #5eead4; }
+.hitl-inputs label { display: grid; gap: 4px; font-size: 12px; }
+
+.case-search, .case-pages button { border: 1px solid #435169; color: #f8fafc; font-size: 12px;
+  background: #111c2b; padding: 7px; border-radius: 6px; }
+.case-search { width: 100%; margin-bottom: 8px; }
+.case-pages { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 12px; }
+.case-pages button:disabled { opacity: .5; }
+
+.investigation-tools {overflow-wrap:anywhere}
+.investigation-tools :is(label,article) {display:block;padding:6px 0}
+.investigation-tools :is(input,select,button) {
+  display:block;max-width:100%;margin:5px 0;padding:6px 9px;border:1px solid #abb3aa;
+  background:#fffdf4;color:#203a36;border-radius:4px;font:inherit;
+}
+.investigation-tools button {background:#20534a;color:white;cursor:pointer}
+.investigation-tools button:disabled {opacity:.55;cursor:default}

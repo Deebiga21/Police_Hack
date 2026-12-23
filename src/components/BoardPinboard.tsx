@@ -1,3 +1,4 @@
+import type { Match } from "../services/relationships";
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -21,9 +22,15 @@ import {
   type VerifyCaseHitlOptions,
 } from "../services/kavalanApi";
 import { captureLabel, hasCapture, useScreenshot } from "../services/evidence";
+import InvestigationTools from "./InvestigationTools";
+import { IntelligenceMatches } from "./IntelligenceMatches";
 import { CorrelationGraph } from "./CorrelationGraph";
 
 interface BoardPinboardProps {
+  offline: boolean;
+  onRefresh: () => Promise<void>;
+  matches: Match[];
+  onSelectCase: (c: CaseRecord) => void;
   caseItem: CaseRecord;
   onVerifyCase: (
     caseId: string,
@@ -33,7 +40,7 @@ interface BoardPinboardProps {
     action: RecommendedAction,
     hitl?: VerifyCaseHitlOptions
   ) => Promise<void>;
-  onUpdateWeights: (weights: Record<RedFlagCategory, number>) => Promise<void>;
+  onUpdateWeights: (weights: Record<RedFlagCategory, number>, thresholds: number[]) => Promise<void>;
   onGenerateNotice: (
     caseId: string,
     format: "docx" | "pdf",
@@ -51,12 +58,15 @@ const ISSUING_RANKS = [
 ];
 
 const FRAUD_CATEGORIES = [
-  "Phishing / Fake Utility Payment",
-  "Investment Fraud",
-  "Courier Scam",
-  "Loan App Extortion",
-  "Fake E-Commerce / Storefront",
-  "Impersonation / Govt Portal",
+  "Phishing website", "Fake website", "Impersonation website",
+  "Fake government website", "Fake banking or financial website",
+  "Fake investment or trading website", "Fake loan website",
+  "Fake job or recruitment website", "Fake e-commerce or shopping website",
+  "Fake customer support website", "Fake service provider website",
+  "Fake social media login page", "Malware or malicious download website",
+  "Scam landing page", "Gambling or betting website", "Illegal content website",
+  "Fraudulent payment website", "Cryptocurrency or virtual asset scam",
+  "Other cyber-fraud website", "Undetermined — further examination required",
   "Benign / False Positive",
 ];
 
@@ -71,9 +81,10 @@ const VERIFICATION_STAMPS: Array<{
 ];
 
 export function BoardPinboard({
+  matches, onSelectCase,
   caseItem,
   onVerifyCase,
-  onUpdateWeights,
+  offline, onRefresh, onUpdateWeights,
   onGenerateNotice,
 }: BoardPinboardProps) {
   const [status, setStatus] = useState<VerificationStatus>(
@@ -100,6 +111,7 @@ export function BoardPinboard({
   const [saving, setSaving] = useState(false);
   const [isOpen, setIsOpen] = useState(true);
 
+  const [thresholds, setThresholds] = useState([25,50,75]);
   const [weights, setWeights] = useState<Record<RedFlagCategory, number>>({
     Domain: 20,
     Content: 22,
@@ -133,7 +145,7 @@ export function BoardPinboard({
   const applyWeights = async () => {
     setSaving(true);
     try {
-      await onUpdateWeights(weights);
+      await onUpdateWeights(weights, thresholds);
       setWeightStatus("Saved for new analyses. Existing records are unchanged.");
     } catch (err) {
       setWeightStatus(formatHitlError(err));
@@ -173,7 +185,9 @@ export function BoardPinboard({
     }
   };
 
-  const isConfirmed = caseItem.verification.status === "Confirmed";
+  const isConfirmed = caseItem.verification.status === "Confirmed" && status === "Confirmed" &&
+    category === caseItem.verification.verified_category && remarks === caseItem.verification.reviewer_remarks &&
+    action === caseItem.verification.action_recommended && !saving;
 
   if (!isOpen) {
     return (
@@ -264,6 +278,9 @@ export function BoardPinboard({
         ) : <p className="partial-evidence">Payment information unavailable</p>}
       </section>
 
+      <InvestigationTools item={caseItem} offline={offline} onRefresh={onRefresh} onThresholds={setThresholds} />
+      <IntelligenceMatches matches={matches} selected={caseItem} onSelect={onSelectCase} />
+
       {/* 2. Infrastructure Correlation Graph */}
       <section className="dock-card">
         <div className="dock-card-head">
@@ -306,7 +323,13 @@ export function BoardPinboard({
             </label>
           ))}
         </div>
-        <button className="btn-hitl-save" type="button" disabled={saving} onClick={applyWeights}>
+        <div className="investigation-tools">Risk thresholds for future analyses
+          {["Medium","High","Critical"].map((label,i) => <label key={label}>{label} from (%)
+            <input type="number" min={1} max={100} value={thresholds[i]}
+              onChange={e => setThresholds(thresholds.map((n,j) => i === j ? Number(e.target.value) : n))}/>
+          </label>)}
+        </div>
+        <button className="btn-hitl-save" type="button" disabled={saving || thresholds.some((n,i) => !Number.isInteger(n) || n <= (thresholds[i-1] ?? 0) || n > 100)} onClick={applyWeights}>
           Apply all weights to new analyses
         </button>
         <p role="status">{weightStatus}</p>
@@ -337,7 +360,14 @@ export function BoardPinboard({
               className={`hitl-stamp ${status === s.value ? "active" : ""} stamp-${s.value
                 .toLowerCase()
                 .replace(/\s+/g, "-")}`}
-              onClick={() => setStatus(s.value)}
+              aria-pressed={s.value === status}
+              onClick={() => {
+                setStatus(s.value);
+                if (s.value !== "Confirmed" && ["Block", "Notice"].includes(action)) setAction("Verify");
+                if (s.value === "Benign") setCategory("Benign / False Positive");
+                else if (s.value === "Further Examination") setCategory("Undetermined — further examination required");
+                else setCategory(caseItem.website_risk.fraud_type);
+              }}
             >
               {s.label}
             </button>
@@ -346,18 +376,28 @@ export function BoardPinboard({
 
         <div className="hitl-inputs">
           <select
+            disabled={status === "Benign" || status === "Further Examination"}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             aria-label="Verified Fraud Category"
           >
-            {Array.from(new Set([caseItem.website_risk.fraud_type, ...FRAUD_CATEGORIES])).map((cat) => (
+            {Array.from(new Set([category, caseItem.website_risk.fraud_type, ...FRAUD_CATEGORIES].filter(Boolean))).map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
               </option>
             ))}
           </select>
 
+          <label>Recommended action
+            <select value={action} onChange={e => setAction(e.target.value as RecommendedAction)}>
+              {["Monitor", "Verify", "Block", "Notice", "Other"].map(value =>
+                <option key={value} disabled={status !== "Confirmed" && ["Block", "Notice"].includes(value)}>{value}</option>)}
+            </select>
+          </label>
+          {category !== caseItem.website_risk.fraud_type && !remarks.trim() &&
+            <small role="status">Explain the category change before saving.</small>}
           <textarea
+            aria-label="Officer remarks"
             rows={2}
             value={remarks}
             onChange={(e) => setRemarks(e.target.value)}

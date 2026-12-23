@@ -1,5 +1,5 @@
+use super::list_cases::current_cases as list_cases;
 use crate::contracts::case_record::CaseRecord;
-use crate::db::cases::list_cases;
 use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
 use crate::intel::sidecar_client::SidecarClient;
@@ -106,26 +106,33 @@ impl From<&CaseRecord> for CaseExportRow {
         Self {
             complaint_id: c.complaint_id.clone(),
             url: c.raw_url.clone(),
-            final_url: if partial && c.capture.http_status.is_none() { "Not observed".into() } else { c.final_url.clone() },
+            final_url: if partial && c.capture.http_status.is_none() {
+                "Not observed".into()
+            } else {
+                c.final_url.clone()
+            },
             domain: c.domain.clone(),
-            website_type: if partial { "Partial analysis".into() } else { c.website_risk.website_type.clone() },
+            website_type: if partial {
+                "Partial analysis".into()
+            } else {
+                c.website_risk.website_type.clone()
+            },
             fraud_type: c
                 .verification
                 .verified_category
                 .clone()
                 .unwrap_or_else(|| c.assessment_category().to_string()),
             blacklist_status: format!("{:?}", c.blacklist_status),
-            blacklist_source: c
-                .blacklist_source
-                .clone()
-                .unwrap_or_else(|| "None".into()),
+            blacklist_source: c.blacklist_source.clone().unwrap_or_else(|| "None".into()),
             domain_age: c
                 .domain_intel
                 .domain_age_days
                 .map(|d| d.to_string())
                 .unwrap_or_else(|| "Not available".into()),
             hosting_ip: format!("{hosting} ({ips})"),
-            payment_mode: if partial && c.payment_intel.modes.is_empty() { "Unknown".into() } else if c.payment_intel.modes.is_empty() {
+            payment_mode: if partial && c.payment_intel.modes.is_empty() {
+                "Unknown".into()
+            } else if c.payment_intel.modes.is_empty() {
                 "None detected".into()
             } else {
                 c.payment_intel.modes.join(", ")
@@ -137,12 +144,16 @@ impl From<&CaseRecord> for CaseExportRow {
                 .unwrap_or_else(|| "None".into()),
             anonymous_transfer: if c.payment_intel.anonymous_indicator {
                 "Yes".into()
-            } else if partial { "Unknown".into() } else {
+            } else if partial {
+                "Unknown".into()
+            } else {
                 "No".into()
             },
             suspicious_payment: if c.payment_intel.suspicious_indicator {
                 "Yes".into()
-            } else if partial { "Unknown".into() } else {
+            } else if partial {
+                "Unknown".into()
+            } else {
                 "No".into()
             },
             payment_red_flags: pay_flags,
@@ -218,8 +229,8 @@ pub fn export_cases_report(format: String) -> Result<String> {
 
     match format.as_str() {
         "csv" => {
-            let mut writer = csv::Writer::from_path(&file_path)
-                .map_err(|e| KavalanError::Io(e.into()))?;
+            let mut writer =
+                csv::Writer::from_path(&file_path).map_err(|e| KavalanError::Io(e.into()))?;
             writer.write_record(EXPECTED_OUTPUT_HEADERS)?;
             for row in &rows {
                 let cells: Vec<String> = row
@@ -248,7 +259,7 @@ pub fn export_cases_report(format: String) -> Result<String> {
         _ => {
             return Err(KavalanError::InvalidInput(format!(
                 "unsupported format: {format}"
-            )))
+            )));
         }
     }
 

@@ -1,5 +1,5 @@
-use crate::contracts::case_record::{ActionRecommended, VerificationStatus};
-use crate::db::cases::{get_case, update_case};
+use crate::contracts::case_record::VerificationStatus;
+use crate::db::cases::{audit_log, get_case};
 use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
 use crate::intel::sidecar_client::{IssuingOfficerPayload, SidecarClient};
@@ -75,8 +75,10 @@ pub fn generate_notice(
         )));
     }
 
-    let conn = open_db()?;
-    let mut case_rec = match get_case(&conn, &case_id)? {
+    let mut db = open_db()?;
+    // Serialize verification and rendering so a superseded decision cannot issue a draft.
+    let conn = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let case_rec = match get_case(&conn, &case_id)? {
         Some(c) => c,
         None => return Err(KavalanError::NotFound(format!("case {case_id} not found"))),
     };
@@ -100,12 +102,11 @@ pub fn generate_notice(
         Some(&verified_officer),
     )?;
 
-    case_rec.verification.action_recommended = ActionRecommended::Notice;
-    update_case(&conn, &case_rec)?;
+    let notice_id = uuid::Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO notices (id, case_id, format, file_path, issued_by) VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
-            uuid::Uuid::new_v4().to_string(),
+            &notice_id,
             &case_id,
             &format,
             &file_path,
@@ -113,6 +114,10 @@ pub fn generate_notice(
         ],
     )?;
 
+    audit_log(&conn,Some(&case_id),"draft_notice",&serde_json::json!({
+        "notice_id":notice_id,"format":format,"verification_id":case_rec.verification.verification_id
+    }).to_string())?;
+    conn.commit()?;
     Ok(file_path)
 }
 

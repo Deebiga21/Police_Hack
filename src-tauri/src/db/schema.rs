@@ -101,6 +101,24 @@ pub fn init(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
         CREATE INDEX IF NOT EXISTS idx_notices_case_id ON notices(case_id);
 
+        CREATE TABLE IF NOT EXISTS monitor_jobs(
+          case_id TEXT PRIMARY KEY REFERENCES cases(id), minutes INTEGER NOT NULL, due TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS investigation_log(
+          id INTEGER PRIMARY KEY,case_id TEXT NOT NULL REFERENCES cases(id),
+          at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,kind TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
+        CREATE INDEX IF NOT EXISTS investigation_history ON investigation_log(case_id,kind,id);
+        CREATE TABLE IF NOT EXISTS alert_receipts(id INTEGER PRIMARY KEY REFERENCES investigation_log(id),
+          at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS intelligence_feed(
+          domain TEXT NOT NULL,source TEXT NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL,
+          confidence INTEGER NOT NULL,observed_at TEXT NOT NULL,PRIMARY KEY(domain,source));
+        CREATE TABLE IF NOT EXISTS risk_limits(id INTEGER PRIMARY KEY CHECK(id=1),
+          medium INTEGER NOT NULL, high INTEGER NOT NULL, critical INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS immutable_investigation_update BEFORE UPDATE ON investigation_log
+          BEGIN SELECT RAISE(ABORT, 'Investigation history is immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS immutable_investigation_delete BEFORE DELETE ON investigation_log
+          BEGIN SELECT RAISE(ABORT, 'Investigation history is immutable'); END;
+
         -- Triggers for immutability and HITL enforcement
         CREATE TRIGGER IF NOT EXISTS notices_require_confirmed
         BEFORE INSERT ON cases

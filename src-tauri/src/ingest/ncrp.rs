@@ -81,7 +81,9 @@ fn append_sites(records: &mut Vec<CaseRecord>, mut case: CaseRecord, limit: usiz
         for url in urls {
             let mut indicators = case.indicators.clone();
             indicators.urls.push(url);
-            records.push(case_from_indicators(indicators, &case.complaint_id));
+            let mut site = case_from_indicators(indicators, &case.complaint_id);
+            site.narration.clone_from(&case.narration);
+            records.push(site);
         }
     }
     Ok(())
@@ -248,7 +250,17 @@ fn row_to_case_with_headers(headers: &[String], cells: &[String]) -> Option<Case
     } else if !get("complaint id").is_empty() {
         get("complaint id")
     } else {
-        get("fir_no")
+        [
+            "fir_no",
+            "acknowledgement_no",
+            "acknowledgement_number",
+            "acknowledgment_number",
+            "complaint_number",
+        ]
+        .into_iter()
+        .map(get)
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
     };
 
     // Collect only suspect/incident columns and explicitly drop victim PII columns (AGENTS.md §8)
@@ -272,8 +284,63 @@ fn row_to_case_with_headers(headers: &[String], cells: &[String]) -> Option<Case
         return None;
     }
 
-    let indicators = extract_indicators(&text);
-    Some(case_from_indicators(indicators, &complaint_id))
+    let mut indicators = extract_indicators(&text);
+    for token in text.split_whitespace() {
+        let bare = token.trim_matches(['(', ')', '[', ']', ',', ';', '.', '!']);
+        let host = bare.split('/').next().unwrap_or_default();
+        if !bare.contains('@')
+            && !bare.contains(':')
+            && host.contains('.')
+            && crate::intel::url_guard::is_valid_dns_domain(host)
+            && matches!(
+                host.rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "test"
+                    | "invalid"
+                    | "example"
+                    | "in"
+                    | "com"
+                    | "net"
+                    | "org"
+                    | "io"
+                    | "co"
+                    | "info"
+                    | "xyz"
+                    | "shop"
+                    | "site"
+                    | "online"
+                    | "me"
+                    | "app"
+                    | "top"
+                    | "store"
+            )
+        {
+            let url = format!("https://{bare}");
+            if !indicators.urls.contains(&url) {
+                indicators.urls.push(url);
+            }
+        }
+    }
+    let mut case = case_from_indicators(indicators, &complaint_id);
+    case.narration = [
+        "narration",
+        "crime_additional_info",
+        "crime_additional_information",
+        "additional_info",
+    ]
+    .into_iter()
+    .map(get)
+    .collect::<Vec<_>>()
+    .join(" ")
+    .trim()
+    .chars()
+    .filter(|c| !c.is_control())
+    .take(4000)
+    .collect();
+    Some(case)
 }
 
 fn case_from_indicators(indicators: Indicators, complaint_id: &str) -> CaseRecord {
@@ -300,6 +367,7 @@ fn case_from_indicators(indicators: Indicators, complaint_id: &str) -> CaseRecor
         website_risk: WebsiteRisk::default(),
         related_domains: Vec::new(),
         verification: Verification::default(),
+        narration: String::new(),
         schema_version: crate::contracts::case_record::CONTRACT_VERSION.to_string(),
     }
 }
@@ -307,6 +375,16 @@ fn case_from_indicators(indicators: Indicators, complaint_id: &str) -> CaseRecor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narration_is_transient_and_bare_sites_are_recognised() {
+        let rows = parse_ncrp_bytes("demo.csv", b"Acknowledgement No,Crime Additional Info,victim_email\nID1,investment scheme shop.test/Offer support@example.test,ignore@private.test").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].complaint_id, "ID1");
+        assert_eq!(rows[0].raw_url, "https://shop.test/Offer");
+        let json = serde_json::to_string(&rows[0]).unwrap();
+        assert!(!json.contains("investment scheme") && !json.contains("private.test"));
+    }
 
     #[test]
     fn extracts_each_site_and_excludes_unrecognized_columns() {

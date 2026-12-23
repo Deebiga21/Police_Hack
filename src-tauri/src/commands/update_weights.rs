@@ -17,8 +17,21 @@ fn save_weights(conn: &mut Connection, json: &str) -> Result<()> {
         ));
     }
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let payload: serde_json::Value = serde_json::from_str(json)?;
+    if let Some(raw) = payload.get("thresholds") {
+        let [m, h, c]: [u8; 3] = serde_json::from_value(raw.clone())?;
+        if !(m > 0 && m < h && h < c && c <= 100) {
+            return Err(KavalanError::InvalidInput(
+                "Thresholds must increase from 1 to 100".into(),
+            ));
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO risk_limits VALUES(1,?,?,?)",
+            (m, h, c),
+        )?;
+    }
     set_weights(&tx, &weights)?;
-    audit_log(&tx, None, "update_scoring_weights", &values.to_string())?;
+    audit_log(&tx, None, "update_scoring_weights", &payload.to_string())?;
     tx.commit()?;
     Ok(())
 }
