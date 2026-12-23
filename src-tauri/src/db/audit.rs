@@ -1,6 +1,8 @@
 use crate::error::Result;
 use rusqlite::Connection;
+use serde::Serialize;
 
+#[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct AuditEntry {
     pub id: i64,

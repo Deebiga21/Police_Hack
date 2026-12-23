@@ -5,3 +5,5 @@ pub mod snapshots;
 pub mod weights;
 pub mod blacklist;
 pub mod audit;
+pub mod monitor;
+pub mod templates;

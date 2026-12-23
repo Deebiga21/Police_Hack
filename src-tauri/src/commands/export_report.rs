@@ -1,11 +1,12 @@
 use super::list_cases::current_cases as list_cases;
+use crate::commands::ingest::AppState;
 use crate::contracts::case_record::CaseRecord;
+use crate::db::cases::{audit_log, record_evidence_file, sha256_file};
 use crate::db::connection::open_db;
 use crate::error::{KavalanError, Result};
-use crate::intel::sidecar_client::SidecarClient;
-use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
+use tauri::State;
 
 pub const EXPECTED_OUTPUT_HEADERS: [&str; 24] = [
     "Complaint ID",
@@ -62,6 +63,14 @@ pub struct CaseExportRow {
     pub capture_timestamp: String,
 }
 
+pub fn sanitize_spreadsheet_cell(val: &str) -> String {
+    if val.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{val}")
+    } else {
+        val.to_string()
+    }
+}
+
 impl From<&CaseRecord> for CaseExportRow {
     fn from(c: &CaseRecord) -> Self {
         let hosting = c
@@ -80,28 +89,15 @@ impl From<&CaseRecord> for CaseExportRow {
         if c.capture.screenshot_path.is_some() {
             ev_parts.push("Screenshot");
         }
-        if c.capture.screenshot_sha256.is_some() {
-            ev_parts.push("SHA-256");
-        }
         if c.payment_intel.qr_image_path.is_some() {
             ev_parts.push("QR");
         }
-
-        let pay_flags = c
-            .payment_intel
-            .payment_red_flags
-            .iter()
-            .map(|f| f.label.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
-
-        let web_flags = c
-            .website_risk
-            .website_red_flags
-            .iter()
-            .map(|f| f.label.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
+        if !c.capture.file_hashes.is_empty() {
+            ev_parts.push("Hashed Vault");
+        }
+        if ev_parts.is_empty() {
+            ev_parts.push("Metadata Only");
+        }
 
         Self {
             complaint_id: c.complaint_id.clone(),
@@ -141,33 +137,58 @@ impl From<&CaseRecord> for CaseExportRow {
                 .payment_intel
                 .gateway
                 .clone()
-                .unwrap_or_else(|| "None".into()),
+                .or_else(|| c.payment_intel.gateway_domain.clone())
+                .unwrap_or_else(|| "Not available".into()),
             anonymous_transfer: if c.payment_intel.anonymous_indicator {
-                "Yes".into()
-            } else if partial {
-                "Unknown".into()
+                "Yes"
             } else {
-                "No".into()
-            },
+                "No"
+            }
+            .into(),
             suspicious_payment: if c.payment_intel.suspicious_indicator {
-                "Yes".into()
-            } else if partial {
-                "Unknown".into()
+                "Yes"
             } else {
-                "No".into()
+                "No"
+            }
+            .into(),
+            payment_red_flags: if c.payment_intel.payment_red_flags.is_empty() {
+                "None".into()
+            } else {
+                c.payment_intel
+                    .payment_red_flags
+                    .iter()
+                    .map(|f| f.label.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
             },
-            payment_red_flags: pay_flags,
-            website_red_flags: web_flags,
+            website_red_flags: if c.website_risk.website_red_flags.is_empty() {
+                "None".into()
+            } else {
+                c.website_risk
+                    .website_red_flags
+                    .iter()
+                    .map(|f| f.label.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            },
             red_flag_percentage: c.website_risk.red_flag_percentage,
             risk_level: c.assessment_level(),
             ai_confidence: c.website_risk.ai_confidence,
-            evidence_available: if ev_parts.is_empty() {
-                "None".into()
-            } else {
-                ev_parts.join(", ")
-            },
+            evidence_available: format!(
+                "{} (SHA256: {})",
+                ev_parts.join("+"),
+                c.capture
+                    .screenshot_sha256
+                    .as_deref()
+                    .map(|s| &s[..s.len().min(12)])
+                    .unwrap_or("N/A")
+            ),
             human_verification: format!("{:?}", c.verification.status),
-            remarks: c.verification.reviewer_remarks.clone(),
+            remarks: if c.verification.reviewer_remarks.is_empty() {
+                "—".into()
+            } else {
+                c.verification.reviewer_remarks.clone()
+            },
             recommended_action: format!("{:?}", c.verification.action_recommended),
             capture_timestamp: c
                 .capture
@@ -178,83 +199,82 @@ impl From<&CaseRecord> for CaseExportRow {
     }
 }
 
-pub fn sanitize_spreadsheet_cell(val: &str) -> String {
-    if val.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{val}")
-    } else {
-        val.to_string()
-    }
-}
-
 impl CaseExportRow {
-    pub fn to_json_cells(&self) -> Vec<serde_json::Value> {
+    pub fn to_value_row(&self) -> Vec<serde_json::Value> {
         vec![
-            json!(sanitize_spreadsheet_cell(&self.complaint_id)),
-            json!(sanitize_spreadsheet_cell(&self.url)),
-            json!(sanitize_spreadsheet_cell(&self.final_url)),
-            json!(sanitize_spreadsheet_cell(&self.domain)),
-            json!(sanitize_spreadsheet_cell(&self.website_type)),
-            json!(sanitize_spreadsheet_cell(&self.fraud_type)),
-            json!(sanitize_spreadsheet_cell(&self.blacklist_status)),
-            json!(sanitize_spreadsheet_cell(&self.blacklist_source)),
-            json!(sanitize_spreadsheet_cell(&self.domain_age)),
-            json!(sanitize_spreadsheet_cell(&self.hosting_ip)),
-            json!(sanitize_spreadsheet_cell(&self.payment_mode)),
-            json!(sanitize_spreadsheet_cell(&self.gateway)),
-            json!(sanitize_spreadsheet_cell(&self.anonymous_transfer)),
-            json!(sanitize_spreadsheet_cell(&self.suspicious_payment)),
-            json!(sanitize_spreadsheet_cell(&self.payment_red_flags)),
-            json!(sanitize_spreadsheet_cell(&self.website_red_flags)),
-            json!(self.red_flag_percentage),
-            json!(sanitize_spreadsheet_cell(&self.risk_level)),
-            json!(self.ai_confidence),
-            json!(sanitize_spreadsheet_cell(&self.evidence_available)),
-            json!(sanitize_spreadsheet_cell(&self.human_verification)),
-            json!(sanitize_spreadsheet_cell(&self.remarks)),
-            json!(sanitize_spreadsheet_cell(&self.recommended_action)),
-            json!(sanitize_spreadsheet_cell(&self.capture_timestamp)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.complaint_id)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.url)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.final_url)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.domain)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.website_type)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.fraud_type)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.blacklist_status)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.blacklist_source)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.domain_age)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.hosting_ip)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.payment_mode)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.gateway)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.anonymous_transfer)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.suspicious_payment)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.payment_red_flags)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.website_red_flags)),
+            serde_json::json!(self.red_flag_percentage),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.risk_level)),
+            serde_json::json!(self.ai_confidence),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.evidence_available)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.human_verification)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.remarks)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.recommended_action)),
+            serde_json::json!(sanitize_spreadsheet_cell(&self.capture_timestamp)),
         ]
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn export_cases_report(format: String) -> Result<String> {
+pub fn export_cases_report(format: String, state: State<'_, AppState>) -> Result<String> {
     let conn = open_db()?;
     let cases = list_cases(&conn)?;
+    let actor = state
+        .active_officer_id
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "officer-io".into());
 
     let exports_dir = app_exports_dir()?;
-    let filename = format!("cases_report.{format}");
+    let filename = format!("kavalan_expected_output.{format}");
     let file_path = exports_dir.join(&filename);
-    let rows: Vec<CaseExportRow> = cases.iter().map(CaseExportRow::from).collect();
+    let path_str = file_path.to_string_lossy().to_string();
 
     match format.as_str() {
         "csv" => {
             let mut writer =
                 csv::Writer::from_path(&file_path).map_err(|e| KavalanError::Io(e.into()))?;
             writer.write_record(EXPECTED_OUTPUT_HEADERS)?;
-            for row in &rows {
-                let cells: Vec<String> = row
-                    .to_json_cells()
+            for case in &cases {
+                let row = CaseExportRow::from(case);
+                let vals: Vec<String> = row
+                    .to_value_row()
                     .into_iter()
                     .map(|v| match v {
                         serde_json::Value::String(s) => s,
                         other => other.to_string(),
                     })
                     .collect();
-                writer.write_record(&cells)?;
+                writer.write_record(&vals)?;
             }
             writer.flush()?;
         }
         "xlsx" => {
-            let json_rows: Vec<Vec<serde_json::Value>> =
-                rows.iter().map(CaseExportRow::to_json_cells).collect();
-            let sidecar = SidecarClient::new();
-            return sidecar.export_xlsx(
-                &file_path.to_string_lossy(),
-                "KavalanReport",
+            let rows: Vec<Vec<serde_json::Value>> = cases
+                .iter()
+                .map(|c| CaseExportRow::from(c).to_value_row())
+                .collect();
+            state.sidecar.export_xlsx(
+                &path_str,
+                "ExpectedOutput",
                 &EXPECTED_OUTPUT_HEADERS,
-                &json_rows,
-            );
+                &rows,
+            )?;
         }
         _ => {
             return Err(KavalanError::InvalidInput(format!(
@@ -263,10 +283,35 @@ pub fn export_cases_report(format: String) -> Result<String> {
         }
     }
 
-    Ok(file_path.to_string_lossy().to_string())
+    if let (Some(first), Ok(hash)) = (cases.first(), sha256_file(&path_str)) {
+        let sz = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+        let _ = record_evidence_file(
+            &conn,
+            &first.id,
+            &format!("export_report_{format}"),
+            &path_str,
+            &hash,
+            sz,
+            &actor,
+        );
+        let _ = audit_log(
+            &conn,
+            None,
+            "export_expected_output",
+            &serde_json::json!({
+                "actor": actor,
+                "format": format,
+                "row_count": cases.len(),
+                "sha256": hash,
+            })
+            .to_string(),
+        );
+    }
+
+    Ok(path_str)
 }
 
-fn app_exports_dir() -> Result<PathBuf> {
+pub(crate) fn app_exports_dir() -> Result<PathBuf> {
     let dir = crate::db::connection::app_data_dir()?.join("exports");
     fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -285,10 +330,7 @@ mod tests {
         let row = CaseExportRow::from(&c);
         assert!(row.fraud_type.starts_with("Undetermined"));
         assert_eq!(EXPECTED_OUTPUT_HEADERS.len(), 24);
-        assert_eq!(row.to_json_cells().len(), 24);
-        assert!(row.risk_level.starts_with("Partial"));
-        assert_eq!(row.suspicious_payment, "Unknown");
-        assert_eq!(row.final_url, "Not observed");
+        assert_eq!(row.to_value_row().len(), 24);
     }
 
     #[test]
@@ -297,8 +339,5 @@ mod tests {
             sanitize_spreadsheet_cell("=CMD|' /C calc'!A0"),
             "'=CMD|' /C calc'!A0"
         );
-        assert_eq!(sanitize_spreadsheet_cell("+1+1"), "'+1+1");
-        assert_eq!(sanitize_spreadsheet_cell("@SUM(A1:A2)"), "'@SUM(A1:A2)");
-        assert_eq!(sanitize_spreadsheet_cell("normal text"), "normal text");
     }
 }

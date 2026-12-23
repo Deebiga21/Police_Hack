@@ -6,10 +6,12 @@ import { BoardPendantLights } from "./BoardPendantLights";
 
 interface CinematicLightingControllerProps {
   viewMode: RoomViewpoint;
+  boardWidth?: number;
 }
 
 export function CinematicLightingController({
   viewMode,
+  boardWidth = 3.6,
 }: CinematicLightingControllerProps) {
   const preset = LIGHTING_PRESETS[viewMode];
 
@@ -25,6 +27,7 @@ export function CinematicLightingController({
         bulbEmissive={preset.bulbEmissive}
       />
       <BoardPendantLights
+        boardWidth={boardWidth}
         centerIntensity={preset.boardCenterIntensity}
         sideIntensity={preset.boardSideIntensity}
         bulbEmissive={preset.bulbEmissive}

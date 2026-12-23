@@ -79,3 +79,7 @@ Additive version. Existing 1.x records stay readable. list_ollama_models include
 | Version | Change |
 |---|---|
 | 1.1.0 | Add local intelligence, risk configuration, evidence history, review and monitoring interfaces across desktop, Rust, sidecar and tests. |
+
+### Integrated desktop interfaces
+
+The desktop uses the authorised scoring profile and its threshold_medium, threshold_high and threshold_critical fields for new assessments. The evidence workspace offers scheduled checks per case and the monitoring workspace offers batch approval. Both use the same revocable schedule for each original URL and pause offline. The authenticated POST /capture accepts optional raw (default false). With raw true it returns the preserved collector record including capture_id, final_url, redirect_chain, outcome, timestamp_utc, file_hashes, signals, contacts, html_metadata and payment evidence. With raw false it returns the capture and payment_intel envelope. No second navigation is needed.

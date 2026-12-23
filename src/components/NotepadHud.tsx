@@ -1,12 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Send, Sparkles } from "lucide-react";
+import { useState } from "react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Globe,
+  Send,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
 import type { CaseRecord } from "../types/kavalan";
-import { askNotepadAgent } from "../services/kavalanApi";
+import {
+  askNotepadAgent,
+  resolveUrlInspection,
+  setNotepadOnline,
+  type PendingUrlApproval,
+  type SidecarCaptureRecord,
+} from "../services/kavalanApi";
 
 interface NotepadEntry {
   id: string;
   role: "officer" | "agent";
   text: string;
+  capture?: SidecarCaptureRecord | null;
 }
 
 export type InternetPermissionDecision =
@@ -28,9 +43,6 @@ interface NotepadHudProps {
   ) => Promise<CaseRecord>;
 }
 
-const URL_IN_PROMPT_RE = /(https?:\/\/[^\s]+|\b(?:[a-z0-9-]+\.)+(?:com|in|org|net|gov|edu|io|co|xyz|top|icu|info|site|online|app|test|example)(?:\/[^\s]*)?\b)/i;
-const ONLINE_INTENT_RE = /\b(scan|fetch|lookup|look up|whois|dns|live|internet|check online|browse|visit|open url|scrape|capture)\b/i;
-
 const QUICK_PROMPTS = [
   "Why is this high risk?",
   "Show related infrastructure",
@@ -39,79 +51,94 @@ const QUICK_PROMPTS = [
 
 export function NotepadHud({
   activeCase,
-  offlineMode,
-  onRequestInternetForPrompt,
-  onAnalyzeUrlFromChat,
 }: NotepadHudProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  // Requirement 2: "Online" toggle in the chat box, off at every startup.
+  const [online, setOnline] = useState(false);
+  const [pendingApproval, setPendingApproval] =
+    useState<PendingUrlApproval | null>(null);
   const [entries, setEntries] = useState<NotepadEntry[]>([
     {
       id: "init-1",
       role: "agent",
-      text: "Kavalan Notepad ready. Select a folder or ask about risk flags, correlated domains, or notice readiness.",
+      text: "Kavalan Notepad ready (Offline mode). Select a folder or ask about risk flags, correlated domains, or notice readiness.",
     },
   ]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [entries, sending, collapsed]);
+  const handleToggleOnline = async () => {
+    if (sending) return;
+    const next = !online;
+    try {
+      const updated = await setNotepadOnline(next);
+      setOnline(updated);
+      if (!updated) {
+        setPendingApproval(null);
+      }
+    } catch (err) {
+      setEntries((prev) => [
+        ...prev,
+        {
+          id: `e-toggle-${Date.now()}`,
+          role: "agent",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Failed to update Online state.",
+        },
+      ]);
+    }
+  };
+
+  const handleResolveInspection = async (allow: boolean) => {
+    if (!pendingApproval || sending) return;
+    const current = pendingApproval;
+    setSending(true);
+    try {
+      const res = await resolveUrlInspection(current.approval_id, allow);
+      setOnline(res.online_enabled);
+      setPendingApproval(res.pending_inspection);
+      setEntries((prev) => [
+        ...prev,
+        {
+          id: `u-perm-${Date.now()}`,
+          role: "officer",
+          text: allow
+            ? `Allow once: ${current.url}`
+            : `Deny: ${current.url}`,
+        },
+        {
+          id: `a-perm-${Date.now()}`,
+          role: "agent",
+          text: res.reply,
+          capture: res.inspection_result,
+        },
+      ]);
+    } catch (err) {
+      setPendingApproval(null);
+      setEntries((prev) => [
+        ...prev,
+        {
+          id: `e-perm-${Date.now()}`,
+          role: "agent",
+          text:
+            err instanceof Error
+              ? err.message
+              : "URL inspection failed or approval expired.",
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const submitPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
 
-    const urlMatch = trimmed.match(URL_IN_PROMPT_RE);
-    const extractedUrl = urlMatch ? urlMatch[1] : null;
-    const needsInternet = Boolean(extractedUrl) || ONLINE_INTENT_RE.test(trimmed);
-
-    let targetCaseId: string | null = activeCase?.id ?? null;
-
-    if (offlineMode && needsInternet && onRequestInternetForPrompt) {
-      const decision = await onRequestInternetForPrompt(trimmed, extractedUrl);
-      if (decision === "cancel") {
-        return;
-      }
-      if ((decision === "allow_once" || decision === "online") && extractedUrl && onAnalyzeUrlFromChat) {
-        setEntries((prev) => [
-          ...prev,
-          { id: `u-${Date.now()}`, role: "officer", text: trimmed },
-          {
-            id: `s-${Date.now()}`,
-            role: "agent",
-            text: `Internet permission granted (${decision === "online" ? "Online Mode" : "One-Time"}). Scanning ${extractedUrl} passively...`,
-          },
-        ]);
-        setInput("");
-        setSending(true);
-        try {
-          const scanned = await onAnalyzeUrlFromChat(
-            extractedUrl,
-            decision === "allow_once"
-          );
-          targetCaseId = scanned.id;
-          const res = await askNotepadAgent(targetCaseId, trimmed);
-          setEntries((prev) => [
-            ...prev,
-            { id: `a-${Date.now()}`, role: "agent", text: res.reply },
-          ]);
-        } catch (err) {
-          setEntries((prev) => [
-            ...prev,
-            {
-              id: `e-${Date.now()}`,
-              role: "agent",
-              text: err instanceof Error ? err.message : "Live URL scan failed.",
-            },
-          ]);
-        } finally {
-          setSending(false);
-        }
-        return;
-      }
-    }
+    // Requirement 4: sending a new message clears any prior pending approval.
+    setPendingApproval(null);
 
     const userMsg: NotepadEntry = {
       id: `u-${Date.now()}`,
@@ -123,13 +150,16 @@ export function NotepadHud({
     setSending(true);
 
     try {
-      const res = await askNotepadAgent(targetCaseId, trimmed);
+      const res = await askNotepadAgent(activeCase?.id ?? null, trimmed);
+      setOnline(res.online_enabled);
+      setPendingApproval(res.pending_inspection);
       setEntries((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: "agent",
           text: res.reply,
+          capture: res.inspection_result,
         },
       ]);
     } catch (err) {
@@ -160,14 +190,28 @@ export function NotepadHud({
             {activeCase ? activeCase.complaint_id : "Desk Overview"}
           </span>
         </div>
-        <button
-          type="button"
-          className="notepad-toggle"
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label={collapsed ? "Expand notepad" : "Collapse notepad"}
-        >
-          {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-        </button>
+        <div className="notepad-binding-actions">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={online}
+            className={`notepad-online-toggle ${online ? "is-online" : ""}`}
+            onClick={() => void handleToggleOnline()}
+            disabled={sending}
+            title="Online inspection toggle (off at startup; Allow once enables for single approved URL)"
+          >
+            <Globe size={11} />
+            <span>Online: {online ? "ON" : "OFF"}</span>
+          </button>
+          <button
+            type="button"
+            className="notepad-toggle"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand notepad" : "Collapse notepad"}
+          >
+            {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+        </div>
       </div>
 
       {!collapsed && (
@@ -176,25 +220,74 @@ export function NotepadHud({
 
           <div className="notepad-messages">
             {entries.map((entry) => (
-              <div
-                key={entry.id}
-                className={`notepad-line ${
-                  entry.role === "officer" ? "line-officer" : "line-agent"
-                }`}
-              >
-                <span className="line-prefix">
-                  {entry.role === "officer" ? "IO:" : "AI:"}
-                </span>
-                <span>{entry.text}</span>
+              <div key={entry.id} className="notepad-entry-wrap">
+                <div
+                  className={`notepad-line ${
+                    entry.role === "officer" ? "line-officer" : "line-agent"
+                  }`}
+                >
+                  <span className="line-prefix">
+                    {entry.role === "officer" ? "IO:" : "AI:"}
+                  </span>
+                  <span>{entry.text}</span>
+                </div>
+                {entry.capture && (
+                  <div className="notepad-capture-meta">
+                    <div>
+                      <strong>Outcome:</strong> {entry.capture.outcome} (HTTP{" "}
+                      {entry.capture.http_status ?? "—"})
+                    </div>
+                    <div className="mono">
+                      <strong>Final URL:</strong> {entry.capture.final_url}
+                    </div>
+                    {entry.capture.screenshot_sha256 && (
+                      <div className="mono">
+                        <strong>SHA-256:</strong>{" "}
+                        {entry.capture.screenshot_sha256.slice(0, 24)}…
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
-            {sending && (
-              <div className="notepad-line line-agent">
-                <span className="line-prefix">AI:</span>
-                <span>Analyzing case evidence...</span>
+
+            {pendingApproval && (
+              <div
+                className="notepad-approval-card"
+                role="alert"
+                aria-label="URL Inspection Permission Request"
+              >
+                <div className="approval-head">
+                  <ShieldAlert size={13} />
+                  <span>Permission Required: inspect_url</span>
+                </div>
+                <div className="approval-url mono">{pendingApproval.url}</div>
+                {pendingApproval.pii_warning && (
+                  <div className="approval-pii-warn">
+                    <AlertTriangle size={12} />
+                    <span>{pendingApproval.pii_warning}</span>
+                  </div>
+                )}
+                <div className="approval-actions">
+                  <button
+                    type="button"
+                    className="btn-allow-once"
+                    disabled={sending}
+                    onClick={() => void handleResolveInspection(true)}
+                  >
+                    Allow once
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-deny-url"
+                    disabled={sending}
+                    onClick={() => void handleResolveInspection(false)}
+                  >
+                    Deny
+                  </button>
+                </div>
               </div>
             )}
-            <div ref={messagesEndRef} />
           </div>
 
           <div className="notepad-chips">
@@ -218,19 +311,21 @@ export function NotepadHud({
               void submitPrompt(input);
             }}
           >
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                activeCase
-                  ? `Ask about ${activeCase.domain}...`
-                  : "Ask Kavalan assistant..."
-              }
-              disabled={sending}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void submitPrompt(input);
+                }
+              }}
+              placeholder="Ask local AI about risk, links, or Sec 79 notice... (Enter to send, Shift+Enter for new line)"
+              aria-label="Ask Kavalan AI Notepad"
             />
-            <button type="submit" disabled={sending || !input.trim()}>
-              <Send size={13} />
+            <button type="submit" disabled={sending || !input.trim()} aria-label="Send message">
+              <Send size={15} />
             </button>
           </form>
         </div>

@@ -4,10 +4,7 @@ use crate::db::{
     connection::open_db,
 };
 use crate::error::{KavalanError, Result};
-use crate::intel::{
-    sidecar_client::SidecarClient,
-    url_guard::{is_valid_dns_domain, parse_http_url, validate_public_url},
-};
+use crate::intel::url_guard::{is_valid_dns_domain, parse_http_url};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
@@ -29,14 +26,12 @@ pub(super) fn append(db: &Connection, id: &str, kind: &str, data: Value) -> Resu
 }
 
 pub(super) fn limits(db: &Connection) -> Result<[u8; 3]> {
-    Ok(db
-        .query_row(
-            "SELECT medium,high,critical FROM risk_limits WHERE id=1",
-            [],
-            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
-        )
-        .optional()?
-        .unwrap_or([25, 50, 75]))
+    let w = crate::db::weights::get_weights(db)?;
+    Ok([
+        w.threshold_medium as u8,
+        w.threshold_high as u8,
+        w.threshold_critical as u8,
+    ])
 }
 
 fn load_feed(db: &mut Connection, csv_text: &str) -> Result<usize> {
@@ -222,16 +217,16 @@ fn schedule(db: &mut Connection, id: &str, minutes: u32) -> Result<()> {
     let tx = db.transaction()?;
     let c = find(&tx, id)?;
     if minutes == 0 {
-        tx.execute("DELETE FROM monitor_jobs WHERE case_id=?", [id])?;
+        crate::db::monitor::revoke_monitoring_for_cases(&tx, &[id.to_string()])?;
     } else {
         if !(15..=43200).contains(&minutes) {
             return Err(invalid("Choose 15 to 43200 minutes"));
         }
-        parse_http_url(&c.raw_url)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO monitor_jobs VALUES(?,?,datetime('now','+'||?2||' minutes'))",
-            (id, minutes),
-        )?;
+        let parsed = parse_http_url(&c.raw_url)?;
+        if crate::intel::url_guard::is_blocked_hostname(&parsed.host) {
+            return Err(invalid("Local target refused"));
+        }
+        crate::db::monitor::upsert_monitoring_approval(&tx, &c, minutes, "case review")?;
     }
     audit_log(&tx, Some(id), "configure_monitor", &minutes.to_string())?;
     tx.commit()?;
@@ -350,51 +345,33 @@ fn due_check(app: &tauri::AppHandle) -> Result<()> {
     )?;
     audit_log(&tx, Some(&id), "monitor_started", "{}")?;
     tx.commit()?;
-    let outcome = (|| -> Result<CaseRecord> {
-        let target = validate_public_url(&old.raw_url, false)?;
-        if offline() {
-            return Err(invalid("Offline"));
-        }
-        let mut next = CaseRecord {
-            id: id.clone(),
-            domain: target.host,
-            raw_url: old.raw_url.clone(),
-            final_url: old.raw_url.clone(),
-            ..Default::default()
-        };
-        let response = SidecarClient::new().analyze_url(&old.raw_url, false)?;
-        if response.contract_capture.is_none() {
-            return Err(invalid("Missing capture"));
-        }
-        super::ingest::apply_sidecar_analysis(&mut next, response, None);
-        if crate::db::blacklist::is_blacklisted(&db, &next.domain)? {
-            next.blacklist_status = BlacklistStatus::ConfirmedBlacklisted;
-            next.blacklist_source = Some(
-                crate::db::blacklist::blacklist_status(&db, &next.domain)?
-                    .split('|')
-                    .next()
-                    .unwrap_or_default()
-                    .into(),
-            );
-        }
-        apply_feed(&db, &mut next)?;
-        Ok(next)
-    })();
-    let tx = db.transaction()?;
-    let changed = match outcome {
-        Ok(c) => snapshot(&tx, &c)?,
+    if offline() {
+        return Ok(());
+    }
+    let changed = match super::monitor::run_monitoring_for_approved(
+        &state.sidecar,
+        &state.ollama,
+        Some(std::slice::from_ref(&id)),
+        "scheduler",
+    ) {
+        Ok(result) => result
+            .alerts
+            .into_iter()
+            .map(|a| a.dimension)
+            .collect::<Vec<String>>(),
         Err(_) => {
-            let keys = ["Check unavailable"];
+            let tx = db.transaction()?;
+            let keys = vec!["Check unavailable".to_string()];
             append(
                 &tx,
                 &id,
                 "alert",
                 json!({"domain":old.domain,"changed":keys,"changes":{}}),
             )?;
-            vec![keys[0].to_owned()]
+            tx.commit()?;
+            keys
         }
     };
-    tx.commit()?;
     if !changed.is_empty() {
         let _ = app.emit(
             "kavalan://monitor-alert",
@@ -466,7 +443,7 @@ pub async fn export_monitoring(format: String) -> Result<String> {
         ];
         let rows = monitoring_rows(&open_db()?)?;
         if format == "xlsx" {
-            return SidecarClient::new().export_xlsx(
+            return crate::intel::sidecar_client::SidecarClient::new().export_xlsx(
                 &path.to_string_lossy(),
                 "Monitoring",
                 &headers,
@@ -526,6 +503,7 @@ mod tests {
         assert!(db.execute("DELETE FROM investigation_log", []).is_err());
         schedule(&mut db, &c.id, 0).unwrap();
         assert!(details(&db, &c.id).unwrap()["job"].is_null());
+        assert!(!crate::db::monitor::list_monitoring_approvals(&db).unwrap()[0].is_active);
     }
     #[test]
     fn feed_status_is_advisory_and_import_is_atomic() {

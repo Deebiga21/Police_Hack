@@ -2,7 +2,9 @@ import {
   ArrowLeft,
   FolderOpen,
   Maximize2,
+  Network,
   RotateCcw,
+  RotateCw,
   SquareKanban,
   ZoomIn,
   ZoomOut,
@@ -12,7 +14,9 @@ import type { RoomViewpoint } from "../../types/investigationRoom";
 interface InvestigationNavigationProps {
   viewpoint: RoomViewpoint;
   zoomScale: number;
+  isBoardFlipped?: boolean;
   onSetViewpoint: (vp: RoomViewpoint) => void;
+  onFlipBoard?: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFitView: () => void;
@@ -22,7 +26,9 @@ interface InvestigationNavigationProps {
 export function InvestigationNavigation({
   viewpoint,
   zoomScale,
+  isBoardFlipped = false,
   onSetViewpoint,
+  onFlipBoard,
   onZoomIn,
   onZoomOut,
   onFitView,
@@ -72,14 +78,39 @@ export function InvestigationNavigation({
       <button
         type="button"
         className={`inav-btn ${
-          viewpoint === "board" || viewpoint === "evidence" ? "active" : ""
+          (viewpoint === "board" || viewpoint === "evidence") && !isBoardFlipped
+            ? "active"
+            : ""
         }`}
-        onClick={() => onSetViewpoint("board")}
-        title="Board View"
+        onClick={() => {
+          if (isBoardFlipped && onFlipBoard) onFlipBoard();
+          onSetViewpoint("board");
+        }}
+        title="Evidence Board (Front Side)"
       >
         <SquareKanban size={14} />
         <span>Board View</span>
       </button>
+
+      {onFlipBoard && (
+        <button
+          type="button"
+          className={`inav-btn ${
+            (viewpoint === "board" || viewpoint === "evidence") && isBoardFlipped
+              ? "active"
+              : ""
+          }`}
+          onClick={onFlipBoard}
+          title={
+            isBoardFlipped
+              ? "Rotate Board to Evidence Side"
+              : "Rotate Board to Opposite Side (Network Graph)"
+          }
+        >
+          {isBoardFlipped ? <RotateCw size={14} /> : <Network size={14} />}
+          <span>{isBoardFlipped ? "Evidence Side" : "Network Side"}</span>
+        </button>
+      )}
 
       <span className="inav-divider" aria-hidden="true" />
 

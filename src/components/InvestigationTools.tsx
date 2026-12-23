@@ -7,11 +7,10 @@ import type { CaseRecord } from "../types/kavalan";
 interface Props {
   item: CaseRecord;
   offline: boolean;
-  onThresholds: (values:number[]) => void;
   onRefresh: () => Promise<void>;
 }
 
-export default function InvestigationTools({item, offline, onThresholds, onRefresh}: Props) {
+export default function InvestigationTools({item, offline, onRefresh}: Props) {
   const [data, setData] = useState<Details>();
   const [minutes, setMinutes] = useState(1440);
   const [busy, setBusy] = useState(false);
@@ -38,12 +37,11 @@ export default function InvestigationTools({item, offline, onThresholds, onRefre
       if (!live) return;
       setData(result);
       if (reload === 0) {
-        onThresholds(result.thresholds);
         if (result.job) setMinutes(result.job.minutes);
       }
     }).catch(err => { if (live) setMessage(String(err)); });
     return () => { live = false; };
-  }, [case_id, reload, item.verification, onThresholds]);
+  }, [case_id, reload, item.verification]);
 
   async function perform(fn: () => Promise<string>) {
     setBusy(true);

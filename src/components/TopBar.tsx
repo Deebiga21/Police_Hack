@@ -1,5 +1,6 @@
 import { riskLabel } from "../services/evidence";
 import {
+  Activity,
   Clock,
   Cpu,
   Download,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import type { CaseRecord } from "../types/kavalan";
 import type { OllamaModelsStatus } from "../services/kavalanApi";
+import type { OfficerProfile } from "../services/kavalanApi";
 import { getOllamaBadgeText } from "./LocalModelsModal";
 
 export type HudPanelTab =
@@ -19,6 +21,7 @@ export type HudPanelTab =
   | "board"
   | "network"
   | "timeline"
+  | "monitor"
   | "export";
 
 interface TopBarProps {
@@ -30,6 +33,9 @@ interface TopBarProps {
   ollamaStatus: OllamaModelsStatus | null;
   ollamaChecking: boolean;
   onOpenModels: () => void;
+  officers: OfficerProfile[];
+  activeOfficer: OfficerProfile | null;
+  onSwitchOfficer: (officerId: string) => void;
   onSelectTab: (tab: HudPanelTab) => void;
 }
 
@@ -38,7 +44,8 @@ const TABS: Array<{ id: HudPanelTab; label: string; icon: typeof Shield }> = [
   { id: "board", label: "Board View", icon: SquareKanban },
   { id: "network", label: "Network Graph", icon: Network },
   { id: "timeline", label: "Timeline", icon: Clock },
-  { id: "export", label: "Export Reports", icon: Download },
+  { id: "monitor", label: "Monitoring", icon: Activity },
+  { id: "export", label: "Expected Output", icon: Download },
 ];
 
 export function TopBar({
@@ -50,6 +57,9 @@ export function TopBar({
   ollamaStatus,
   ollamaChecking,
   onOpenModels,
+  officers,
+  activeOfficer,
+  onSwitchOfficer,
   onSelectTab,
 }: TopBarProps) {
   const aiBadge = getOllamaBadgeText(ollamaStatus, ollamaChecking);
@@ -105,6 +115,22 @@ export function TopBar({
           <Cpu size={13} />
           AI: {aiBadge.text}
         </button>
+
+        {officers.length > 0 && (
+          <select
+            className="officer-role-select"
+            aria-label="Active Officer Role"
+            value={activeOfficer?.id ?? officers[0].id}
+            onChange={(e) => onSwitchOfficer(e.target.value)}
+            title="Switch active officer role (Supervisor required to edit weights/thresholds)"
+          >
+            {officers.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.role}: {o.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <nav className="top-bar-nav" aria-label="Workspace Views">

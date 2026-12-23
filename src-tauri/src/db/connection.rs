@@ -49,13 +49,13 @@ pub fn open_db() -> Result<Connection> {
 fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
     // Seed default TN Police Cyber Crime Wing issuing authority (DIG) & IO for H5 readiness
     conn.execute(
-        "INSERT OR IGNORE INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
-         VALUES ('off-dig-ccw', 'Dr. K. Karthikeyan, IPS', 'DIG', 'Deputy Inspector General of Police, Cyber Crime Wing', 1, 1)",
+        "INSERT OR IGNORE INTO officers (id, name, rank, rank_code, role, designation, is_authorised_config, is_issuing_authority, active)
+         VALUES ('off-dig-ccw', 'Dr. K. Karthikeyan, IPS', 'Deputy Inspector General of Police', 'DIG', 'Supervisor', 'Deputy Inspector General of Police, Cyber Crime Wing', 1, 1, 1)",
         [],
     )?;
     conn.execute(
-        "INSERT OR IGNORE INTO officers (id, name, rank_code, designation, is_issuing_authority, active)
-         VALUES ('off-io-ccw', 'Inspector S. Meenakshi', 'INSPECTOR', 'Investigating Officer, Cyber Crime Wing', 0, 1)",
+        "INSERT OR IGNORE INTO officers (id, name, rank, rank_code, role, designation, is_authorised_config, is_issuing_authority, active)
+         VALUES ('off-io-ccw', 'Inspector S. Meenakshi', 'Inspector of Police', 'INSPECTOR', 'Investigator', 'Investigating Officer, Cyber Crime Wing', 0, 0, 1)",
         [],
     )?;
 
@@ -152,6 +152,9 @@ fn seed_runtime_defaults(conn: &Connection, app_dir: &Path) -> Result<()> {
             related_domains: vec![RelatedDomain {
                 domain: "tneb-bill-alert.test".into(),
                 relation_type: RelationType::SharedIp,
+                matched_value: None,
+                reason: "Shared IP".into(),
+                strength: "weak".into(),
             }],
             verification: Verification {
                 status: VerificationStatus::Pending,

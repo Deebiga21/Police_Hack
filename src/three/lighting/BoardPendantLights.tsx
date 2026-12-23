@@ -1,54 +1,48 @@
+import { useMemo } from "react";
 import * as THREE from "three";
 import { DynamicSpotlightController } from "./DynamicSpotlightController";
 import { LIGHTING_COLORS } from "./lightingConfig";
 
 interface BoardPendantLightsProps {
+  boardWidth?: number;
   centerIntensity: number;
   sideIntensity: number;
   bulbEmissive: number;
 }
 
-const BOARD_LAMPS: Array<{
-  id: string;
-  position: [number, number, number];
-  target: [number, number, number];
-  isCenter: boolean;
-  phase: number;
-}> = [
-  {
-    id: "board-lamp-left",
-    position: [-1.15, 2.86, -2.05],
-    target: [-1.05, 1.75, -2.88],
-    isCenter: false,
-    phase: 1.1,
-  },
-  {
-    id: "board-lamp-center",
-    position: [0, 2.86, -2.05],
-    target: [0, 1.75, -2.88],
-    isCenter: true,
-    phase: 2.2,
-  },
-  {
-    id: "board-lamp-right",
-    position: [1.15, 2.86, -2.05],
-    target: [1.05, 1.75, -2.88],
-    isCenter: false,
-    phase: 3.3,
-  },
-];
-
 const CORD_TOP_Y = 3.2;
 const SHADE_RADIUS = 0.14;
 
 export function BoardPendantLights({
+  boardWidth = 3.6,
   centerIntensity,
   sideIntensity,
   bulbEmissive,
 }: BoardPendantLightsProps) {
+  // Dynamically distribute soft overhead lamps evenly across the ENTIRE board width
+  // so both far-left and far-right edges receive balanced forensic illumination.
+  const lamps = useMemo(() => {
+    const safeW = Math.max(3.6, boardWidth);
+    const count = Math.max(5, Math.min(9, Math.ceil(safeW / 1.15)));
+    const halfSpan = safeW / 2 - 0.35;
+
+    return Array.from({ length: count }).map((_, idx) => {
+      const t = count === 1 ? 0.5 : idx / (count - 1);
+      const x = -halfSpan + t * (halfSpan * 2);
+      const isCenter = Math.abs(idx - (count - 1) / 2) < 0.6;
+      return {
+        id: `board-lamp-${idx}`,
+        position: [x, 2.86, -1.85] as [number, number, number],
+        target: [x, 1.75, -2.88] as [number, number, number],
+        isCenter,
+        phase: idx * 0.9,
+      };
+    });
+  }, [boardWidth]);
+
   return (
     <group>
-      {BOARD_LAMPS.map((lamp) => {
+      {lamps.map((lamp) => {
         const cordLen = CORD_TOP_Y - lamp.position[1];
         const intensity = lamp.isCenter ? centerIntensity : sideIntensity;
 
@@ -96,7 +90,7 @@ export function BoardPendantLights({
               />
             </mesh>
 
-            {/* Soft overlapping warm-neutral SpotLight; only center casts board shadows */}
+            {/* Wide soft overlapping warm-neutral SpotLight illuminating full height & edges */}
             <DynamicSpotlightController
               position={[0, -0.04, 0]}
               targetPosition={[
@@ -105,10 +99,10 @@ export function BoardPendantLights({
                 lamp.target[2] - lamp.position[2],
               ]}
               targetIntensity={intensity}
-              angle={0.84}
-              penumbra={0.92}
-              distance={6.0}
-              decay={1.4}
+              angle={1.04}
+              penumbra={0.96}
+              distance={8.5}
+              decay={1.05}
               color={LIGHTING_COLORS.boardWarmNeutral}
               castShadow={lamp.isCenter}
               shadowMapSize={1024}
