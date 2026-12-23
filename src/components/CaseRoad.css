@@ -453,3 +453,286 @@
 .cr-card.is-theme-green .cr-file-body {
   background: linear-gradient(180deg, #214537 0%, #173228 100%) !important;
 }
+
+/* ========================================================================== */
+/*  Enterprise Typography, Clarity & Restrained Presentation Refinement       */
+/*  (Local system stacks only — strictly air-gapped, no CDN requests)         */
+/* ========================================================================== */
+
+.ws-queue,
+.cr-root {
+  font-family: "IBM Plex Sans", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "tnum" 1, "cv02" 1;
+}
+
+.ws-queue .mono,
+.cr-root .mono {
+  font-family: "IBM Plex Mono", "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Main page heading: 24px, crisp semibold */
+.ws-queue .fws-title {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #eef2f0;
+}
+
+.ws-queue .fws-eyebrow {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: #b7c6c0;
+}
+
+.ws-queue .fws-count-pill {
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 3px 10px;
+}
+
+.ws-queue .fws-back-btn {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+/* Wider, cleanly spaced cards so text never wraps or feels cramped */
+.cr-stop {
+  width: 292px;
+  margin-left: -146px;
+}
+
+.cr-card {
+  width: 292px;
+}
+
+/* Date marker: 12px mono */
+.cr-date-marker {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  padding: 3px 10px;
+  border: 1px solid rgba(197, 160, 89, 0.48);
+  color: #e2d1a8;
+}
+
+/* File ear tab: 12.5px mono Case ID */
+.cr-card .cr-file-tab {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  padding: 5px 24px 4px 12px;
+  box-shadow: none;
+}
+
+/* Card inner padding & balanced borders (no excessive glow) */
+.cr-card .tcf-card-inner,
+.cr-card .cr-file-body {
+  padding: 13px 15px 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28) !important;
+}
+
+.cr-card.is-selected .tcf-card-inner,
+.cr-card.is-arrived .tcf-card-inner,
+.cr-card.is-theme-light.is-selected .tcf-card-inner,
+.cr-card.is-theme-light.is-arrived .tcf-card-inner {
+  border: 1.5px solid #c5a059 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36) !important;
+}
+
+.cr-card.is-linked-match .tcf-card-inner {
+  border: 1.5px solid #5fa89a !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32) !important;
+}
+
+.cr-card .tcf-card-head {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cr-card .tcf-card-tab-text {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+}
+
+/* Status / severity chip: 12px, clean weight */
+.cr-card .tcf-terracotta-chip {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+/* Case domain/name: 18px semibold */
+.cr-card .tcf-card-domain {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  margin-bottom: 4px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* Case description / fraud type: 14px regular */
+.cr-card .tcf-card-sub {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.38;
+  white-space: normal;
+  margin-bottom: 8px;
+}
+
+/* Risk score: 20px semibold, prominent without being oversized */
+.cr-clean-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  align-items: center;
+}
+
+.cr-risk-inline {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+/* Action buttons & filter labels: 13–14px */
+.cr-root .tcf-filter-pill {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 13px;
+}
+
+.cr-root .tcf-scan-form input {
+  font-size: 14px;
+}
+
+.cr-root .tcf-scan-btn {
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 6px 13px;
+}
+
+.cr-root .tcf-bp-status {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cr-root .tcf-wide-ingest-btn {
+  font-size: 14px;
+  font-weight: 600;
+  height: 42px;
+}
+
+.cr-root .tcf-nav-btn {
+  font-size: 13px;
+  font-weight: 500;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+}
+
+.cr-root .tcf-zoom-pct {
+  font-size: 12.5px;
+  font-weight: 500;
+  min-width: 42px;
+}
+
+.cr-root .tcf-legend-toggle {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+}
+
+.cr-root .tcf-legend-items {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* Empty road section heading: 16px */
+.cr-empty-road strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cr-empty-road p {
+  font-size: 14px;
+}
+
+/* Linked domain cards: readable 12–13px */
+.cr-linked-card {
+  min-width: 158px;
+  max-width: 205px;
+  padding: 7px 10px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+.cr-linked-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.cr-linked-row {
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+/* Ensure crisp dark text contrast on light parchment folders */
+.cr-card.is-theme-light .tcf-card-domain {
+  color: #10231c;
+}
+
+.cr-card.is-theme-light .tcf-card-sub {
+  color: #2f453c;
+}
+
+.cr-card.is-theme-light .tcf-card-tab-text {
+  color: #364c43;
+}
+
+.cr-card.is-theme-light .cr-risk-inline {
+  color: #8f3225;
+}
+
+/* Crisp off-white text contrast on deep forest-green folders */
+.cr-card.is-theme-green .tcf-card-domain {
+  color: #f1f5f3;
+}
+
+.cr-card.is-theme-green .tcf-card-sub {
+  color: #c8d6d0;
+}
+
+.cr-card.is-theme-green .tcf-card-tab-text {
+  color: #d5e0db;
+}
+
+.cr-card.is-theme-green .cr-risk-inline {
+  color: #e0c27d;
+}
+
+/* Position Legend pill squarely in the open gap between top cards (zero overlap) */
+.cr-root .tcf-legend-box {
+  left: 37%;
+  right: auto;
+  transform: translateX(-50%);
+  top: 12px;
+}
+
+.cr-root .cr-stop.cr-above {
+  bottom: calc(50% + 28px);
+}
+
+.cr-root .cr-stop.cr-below {
+  top: calc(50% + 28px);
+}
+
+.cr-root .cr-stem {
+  height: 16px;
+}

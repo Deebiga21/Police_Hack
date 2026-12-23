@@ -5149,9 +5149,9 @@ body,
 .fws-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 10px 18px;
   padding: 14px 24px;
   background: rgba(14, 19, 28, 0.94);
   border-bottom: 1px solid rgba(212, 163, 89, 0.28);

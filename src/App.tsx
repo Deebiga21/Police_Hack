@@ -73,6 +73,7 @@ import {
   NotepadHud,
   type InternetPermissionDecision,
 } from "./components/NotepadHud";
+import { NotepadEvidenceBoard } from "./components/NotepadEvidenceBoard";
 
 interface PendingInternetPermission {
   title: string;
@@ -625,14 +626,6 @@ export function App() {
         aria-hidden={workspaceMode !== "queue"}
       >
         <div className="fws-header">
-          <div className="fws-title-group">
-            <span className="fws-eyebrow">KAVALAN WORKSPACE</span>
-            <h2 className="fws-title">
-              <FolderOpen size={18} />
-              <span>Case Queue &amp; Ingestion</span>
-              <span className="fws-count-pill">{cases.length} cases</span>
-            </h2>
-          </div>
           <button
             type="button"
             className="fws-back-btn"
@@ -641,6 +634,14 @@ export function App() {
             <ArrowLeft size={15} />
             <span>Back to Investigation Room</span>
           </button>
+          <div className="fws-title-group">
+            <span className="fws-eyebrow">KAVALAN WORKSPACE</span>
+            <h2 className="fws-title">
+              <FolderOpen size={18} />
+              <span>Case Queue &amp; Ingestion</span>
+              <span className="fws-count-pill">{cases.length} cases</span>
+            </h2>
+          </div>
         </div>
         <div className="fws-body fws-body-queue">
           <TableEdgeControls
@@ -667,6 +668,14 @@ export function App() {
         aria-hidden={workspaceMode !== "evidence"}
       >
         <div className="fws-header">
+          <button
+            type="button"
+            className="fws-back-btn"
+            onClick={() => setWorkspaceMode("room")}
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Investigation Room</span>
+          </button>
           <div className="fws-title-group">
             <span className="fws-eyebrow">KAVALAN WORKSPACE</span>
             <h2 className="fws-title">
@@ -679,14 +688,6 @@ export function App() {
               )}
             </h2>
           </div>
-          <button
-            type="button"
-            className="fws-back-btn"
-            onClick={() => setWorkspaceMode("room")}
-          >
-            <ArrowLeft size={15} />
-            <span>Back to Investigation Room</span>
-          </button>
         </div>
         <div className="fws-body fws-body-evidence">
           {activeCase ? (
@@ -1282,6 +1283,14 @@ export function App() {
         aria-hidden={workspaceMode !== "notepad"}
       >
         <div className="fws-header">
+          <button
+            type="button"
+            className="fws-back-btn"
+            onClick={() => setWorkspaceMode("room")}
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Investigation Room</span>
+          </button>
           <div className="fws-title-group">
             <span className="fws-eyebrow">KAVALAN AI ASSISTANT</span>
             <h2 className="fws-title">
@@ -1292,20 +1301,15 @@ export function App() {
               )}
             </h2>
           </div>
-          <button
-            type="button"
-            className="fws-back-btn"
-            onClick={() => setWorkspaceMode("room")}
-          >
-            <ArrowLeft size={15} />
-            <span>Back to Investigation Room</span>
-          </button>
         </div>
         <div className="fws-body fws-body-notepad">
-          <NotepadHud
-            activeCase={activeCase}
-            offlineMode={offlineMode}
-          />
+          <NotepadEvidenceBoard activeCase={activeCase} />
+          <div className="neb-chat-overlay">
+            <NotepadHud
+              activeCase={activeCase}
+              offlineMode={offlineMode}
+            />
+          </div>
         </div>
       </section>
 

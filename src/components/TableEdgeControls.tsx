@@ -45,8 +45,8 @@ const FILTERS: Array<{ id: RiskFilter; label: string }> = [
   { id: "Low", label: "Low" },
 ];
 
-const STOP_SPACING_WORLD = 4.6;
-const STOP_SPACING_PX = 295;
+const STOP_SPACING_WORLD = 4.9;
+const STOP_SPACING_PX = 332;
 const HOVER_DEBOUNCE_MS = 150;
 
 function getCaseSortDate(c: CaseRecord): string {
